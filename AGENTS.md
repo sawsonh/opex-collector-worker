@@ -20,29 +20,28 @@ opex-collector-worker ingests data from external engineering tools and stores it
 
 - **Sources:** GitHub first. Jira, SonarQube, PagerDuty and others will follow.
 - **First collector: GitHub.** It pulls **merged PRs only** (open or closed-unmerged PRs are ignored). For each configured repo, it calls the GitHub API and stores each PR with the reviews, comments, commits and size that the aggregator needs for metrics such as PR cycle time, Time to First Engagement, Time from First Engagement to Merge, PR complexity and the PR Comment-to-Complexity ratio.
-- **Ingest only, but it decides all the work.** This worker never computes metrics. When an ingest succeeds, it hands the range to the aggregator by publishing a chained aggregate work item to the **aggregator queue**. Its daily fan-out also publishes aggregate-only recovery work items there. It is the only producer of aggregate work items; the aggregator publishes nothing and has no schedule.
+- **Ingest only.** This worker never computes metrics. Its daily fan-out publishes ingest work items to the **collector queue** only. When an ingest succeeds, and only then, it hands that range to the aggregator as its last step, by publishing a chained aggregate work item (same tenant, source, date range and correlation ID) to the **aggregator queue**. The aggregator publishes nothing and has no schedule.
 - **Multi-tenant:** every job and every stored record belongs to one tenant.
 - **Demo project, lowest cost.** It runs only while there's work and targets about a dollar a month (no VPC, no NAT gateway, no provisioned concurrency). Don't add paid infrastructure without asking.
 - **Configuration is owned elsewhere.** Tenants configure their external sources, for example which GitHub repos to track, through **`opex-web-api`** (a separate service, outside this repo). It writes those configurations to a **MongoDB Atlas** collection. This worker reads that collection and never writes it.
-- **Stored data,** all in MongoDB Atlas: curated raw source data (`raw_*`, owned here) and **job executions** (one status record per work item, used for status reporting and recovery; one collection shared with the aggregator and declared identically in both repos, with each worker writing its own job type's records). The aggregator's daily metrics are not touched here.
+- **Stored data,** all in MongoDB Atlas: curated raw source data (`raw_*`, owned here) and **job executions** (one status record per work item, used for status reporting and recovery; one collection shared with the aggregator, its document defined identically in both repos, with each worker writing its own job type's records). This worker never creates collections or indexes and sets no retention: that's the data store owner's business. The aggregator's daily metrics are not touched here.
 - **Business logic doesn't know it's MongoDB.** Domain and use cases depend on storage-neutral repository ports. MongoDB exists only in the persistence adapter, which connects to Atlas directly with the MongoDB Java driver. Swapping the store, or how it's reached, means a new adapter implementing the same ports.
 - **Who reads the stored data** (other than the aggregator, through the stored-data contract) is out of scope for this repo.
 - **Cloud-host neutral.** The worker runs on AWS Lambda today. All business logic lives in a host-neutral `core` module, so moving to another host means adding a host module, not changing `core`.
 
 ## How it runs
 
-The worker is one **AWS Lambda function outside any VPC**. Lambda's own network gives it outbound internet access to GitHub, the AWS APIs (SQS, Secrets Manager) and MongoDB Atlas (TLS, with the Atlas IP access list open to all addresses and a least-privilege database user for this worker per environment). Nothing runs between invocations. One function serves four triggers:
+The worker is one **AWS Lambda function outside any VPC**. Lambda's own network gives it outbound internet access to GitHub, the AWS APIs (SQS, Secrets Manager) and MongoDB Atlas (TLS, with the Atlas IP access list open to all addresses and a least-privilege database user for this worker per environment). Nothing runs between invocations. One function serves three triggers:
 
-1. **Fan-out (daily).** EventBridge Scheduler invokes the `live` alias. It reads every tenant's source configuration and the job executions of both job types, and publishes one ingest work-item message per *tenant × repo* covering a UTC date range to the **collector queue**, each with its own new correlation ID. The range runs from the day after the latest `SUCCEEDED` ingest `periodEnd` up to yesterday, so on a healthy run it's just yesterday. A failed run folds into the next day's range. The range start never reaches back further than the 7-day recovery window. For GitHub, the payload carries the repo URL, and the job pulls the PRs **merged within the date range (UTC)**. If an ingest succeeded but its aggregate didn't, fan-out also publishes an **aggregate-only recovery** work item, with its own new correlation ID, to the **aggregator queue**, for the range from the day after the latest `SUCCEEDED` aggregate `periodEnd` to the latest `SUCCEEDED` ingest `periodEnd`.
+1. **Fan-out (daily).** EventBridge Scheduler invokes the `live` alias. It reads every tenant's source configuration and the job executions, and publishes one ingest work-item message per *tenant × repo* covering a UTC date range to the **collector queue**, each with its own new correlation ID. The range runs from the day after the latest collected `periodEnd` (job executions with `collectedAt`) up to yesterday, so on a healthy run it's just yesterday. A failed run folds into the next day's range. The range start never reaches back further than the 7-day recovery window. For GitHub, the payload carries the repo URL, and the job pulls the PRs **merged within the date range (UTC)**. Fan-out never publishes aggregate work items.
 2. **Work item (queue).** An SQS event source mapping from the **collector queue** to the `live` alias with **batch size 1** and **maximum concurrency 5**. Each invocation handles one ingest message and routes it using the `collector` field. A message whose `jobType` isn't `ingest` is rejected. The pollers stop receiving while 5 invocations are running, so waiting messages stay in the queue without using up retries. The aggregator has its own queue and its own cap of 5.
-3. **Bootstrap (deploy).** The pipeline invokes the new version with `{"mode": "bootstrap"}`. It creates the collections and indexes this worker declares (`raw_*`, including the index the aggregator reads by, and the shared `job_executions`, declared identically to the aggregator's) through `DataStoreAdmin`, where they're missing. Idempotent. If the existing `job_executions` indexes differ from this declaration, bootstrap fails and the deploy stops before promotion.
-4. **Health check (deploy smoke test).** The pipeline invokes the new version with `{"mode": "health-check"}`. It confirms the version started, resolved its configuration and secrets, and got an answer from Atlas through `DataStoreAdmin`. It reads and writes no stored data and calls no external sources.
+3. **Health check (deploy smoke test).** The pipeline invokes the new version with `{"mode": "health-check"}`. It confirms the version started, resolved its configuration and secrets, and got an answer from Atlas through `DataStoreHealth`. It reads and writes no stored data and calls no external sources.
 
 Each published version uses **SnapStart** for fast Java cold starts. Anything that mustn't be frozen into the snapshot (the MongoDB client and its connections, secrets, random seeds) is created lazily on the first invocation after restore.
 
-**Ingest** pulls the source data for its UTC date range (for GitHub, PRs merged in that range), curates it, and stores it in Atlas. On success it publishes a chained `aggregate` work item for the same tenant, repo, date range and correlation ID to the aggregator queue. Ingest never computes metrics. Each attempt is recorded, with the work item's correlation ID (start, end, status `RUNNING` → `SUCCEEDED`/`FAILED`/`REJECTED`) in job executions. Each record's top-level status never downgrades: once it's `SUCCEEDED`, it stays `SUCCEEDED`. That's the only status anything relies on (fan-out reads it for both job types to decide what to publish); the rest are informational. Job executions never control a running job.
+**Ingest** pulls the source data for its UTC date range (for GitHub, PRs merged in that range), curates it, and stores it in Atlas. On success it publishes a chained `aggregate` work item for the same tenant, repo, date range and correlation ID to the aggregator queue. Ingest never computes metrics. Each chain is recorded as one job execution keyed by its correlation ID (tenant, source, source unit, period, `status`, `collectedAt`, `aggregatedAt`): ingest moves it through `COLLECTING` → `COLLECTED` (or `COLLECTION_FAILED`/`COLLECTION_REJECTED`) and sets `collectedAt` once on success, before publishing the chained aggregate; the aggregator records aggregation on the same document. `collectedAt` present is the only thing anything relies on (fan-out's next range); the rest is informational. Job executions never control a running job.
 
-The "delta" is the date range after the latest `SUCCEEDED` ingest, as recorded in job executions. There's no timestamp watermark. Each work item's result depends only on its tenant, source unit and date range.
+The "delta" is the date range after the latest collected `periodEnd`, as recorded in job executions. `collectedAt` is not a watermark: it says when, `periodEnd` says which dates. Each work item's result depends only on its tenant, source unit and date range.
 
 ### Work-item message envelope
 
@@ -63,15 +62,15 @@ Every message uses the same envelope, whatever queue carries it. Collector-speci
 | Field | Meaning |
 |---|---|
 | `tenantId` | UUID of the tenant. Required on every message, and carried into every read, write and log line. |
-| `correlationId` | Optional UUID identifying one work-item chain. Fan-out creates a new one for each work item it publishes (ingest and aggregate-only recovery); ingest copies its value onto the chained aggregate. Retries and redeliveries keep it. If it's absent, the worker generates one before doing anything else. It's stored on the job execution and logged on every work-item log line. Tracing only; never used to decide, lock or deduplicate work. |
+| `correlationId` | Optional UUID identifying one work-item chain. Fan-out creates a new one for each ingest work item it publishes; ingest copies its value onto the chained aggregate. Retries and redeliveries keep it. If it's absent or not a UUID, the worker derives one from the message ID before doing anything else, so redeliveries get the same one. It's the job execution's key and logged on every work-item log line. Tracing only; never used to decide, lock or deduplicate work. |
 | `collector` | Enum. Which collector handles the message: `github` first, then `jira`, `sonarqube`, `pagerduty`, and so on. Unknown values reject the message straight to the dead-letter queue. |
-| `jobType` | Enum: `ingest` (consumed from the collector queue by this worker) or `aggregate` (consumed from the aggregator queue by `opex-aggregator-worker`; this worker only publishes it, chained after ingest or as fan-out recovery). A value other than `ingest` arriving on the collector queue rejects the message straight to the dead-letter queue. |
+| `jobType` | Enum: `ingest` (consumed from the collector queue by this worker) or `aggregate` (consumed from the aggregator queue by `opex-aggregator-worker`; this worker only publishes it, chained after a successful ingest). A value other than `ingest` arriving on the collector queue rejects the message straight to the dead-letter queue. |
 | `payloadString` | Stringified JSON with the collector's own payload. For GitHub it holds the repo URL (the field name `repoUrl` is illustrative until the spec defines it). |
-| `periodStart` / `periodEnd` | ISO dates (`yyyy-MM-dd`), UTC. Both are **inclusive**, so a single day has the same start and end. Parse them as `LocalDate`. |
+| `periodStart` / `periodEnd` | ISO dates (`yyyy-MM-dd`), UTC. Both are **inclusive**, so a single day has the same start and end. Parse them as `LocalDate`. `periodEnd` must be before today (UTC) and the range at most 7 days long (the recovery window); otherwise the message is rejected. |
 
 Message shapes are defined by the **AsyncAPI spec at the repo root** (`asyncapi.yaml`). It is the contract, and code must match it, not the other way round. It describes the collector channel (the ingest message, owned here) and the aggregator channel (the aggregate message, **owned by `opex-aggregator-worker`** and copied here; refresh the copy when the aggregator's changes, and contract tests check this worker's aggregate records against it). Channels are transport-neutral, and each host's transport (SQS for AWS) is described as a binding. Message classes are hand-written Java records (no code generation). Tests assert that the classes and the spec stay in sync, so they can't drift.
 
-The host entry point (on AWS, `LambdaEntryPoint` in the `aws` module) recognises the event (scheduler event, SQS event or a `{"mode": ...}` payload) and calls the host-neutral inbound dispatcher in `core`: schedule tick, work item, bootstrap or health check. For an SQS event it hands the message to the dispatcher with its message ID, delivery attempt number (`ApproximateReceiveCount`) and lease. The dispatcher maps the message to a command, calls the ingest use case, and returns *succeeded*, *failed* or *rejected*:
+The host entry point (on AWS, `LambdaEntryPoint` in the `aws` module) recognises the event (scheduler event, SQS event or a `{"mode": ...}` payload) and calls the host-neutral inbound dispatcher in `core`: schedule tick, work item or health check. For an SQS event it hands the message to the dispatcher with its message ID, delivery attempt number (`ApproximateReceiveCount`) and lease. The dispatcher maps the message to a command, calls the ingest use case, and returns *succeeded*, *failed* or *rejected*:
 
 | Outcome | What the host does |
 |---|---|
@@ -89,7 +88,7 @@ Neither the entry point nor the dispatcher holds business logic. See **Architect
 | Build | Gradle with Kotlin DSL, using the wrapper (`./gradlew`); multi-module: `core`, `aws` |
 | Packaging | One deployment artifact per host. AWS: a zip with a shaded JAR (zip, not a container image, so SnapStart works) |
 | Base package | `com.sawsonh.opex.collector` |
-| Secrets | Read through the `SecretProvider` interface. AWS host: AWS Secrets Manager holds `github-token` (one shared PAT for all tenants), `mongodb-uri` (the environment's Atlas connection string and database user, one secret shared by every opex service that uses Atlas) and future source credentials |
+| Secrets | Read through the `SecretProvider` interface. AWS host: AWS Secrets Manager holds the GitHub token (one shared PAT for all tenants, stored as plaintext, secret named by `OPEX_GITHUB_TOKEN_SECRET_NAME`), `opex/<env>/shared/mongodb` (a key-value secret with `mongodb-uri`, `mongodb-user` and `mongodb-pass`: the environment's Atlas connection string and database user, one secret shared by every opex service that uses Atlas; `<env>` is `local`, `qa` or `prod`) and future source credentials |
 | Data access | Storage-neutral repository ports, implemented in `infrastructure/persistence/mongodb/` with the MongoDB Java driver (sync), connecting to Atlas directly |
 | JSON | Jackson |
 | Logging | SLF4J API in `core`. Each host binds it (AWS: Logback with JSON output to stdout, collected by CloudWatch Logs). Work-item log lines carry `tenantId`, `correlationId` and `messageId` as structured fields through the logging context (MDC) |
@@ -100,7 +99,7 @@ Neither the entry point nor the dispatcher holds business logic. See **Architect
 | Dependency injection | Constructor injection, wired by hand in the composition roots (no Spring) |
 | Formatting | Spotless with google-java-format |
 | Infra as code | None in this repo. `opex-infra-cdk` provisions all cloud resources with CDK, including the IAM roles GitHub Actions assumes |
-| CI/CD | GitHub Actions in `.github/workflows/`: Build → Test → Deploy → Bootstrap → Smoke Test → Promote. PR commits → QA; commits to `main` → PROD |
+| CI/CD | GitHub Actions in `.github/workflows/`: Build → Test → Deploy → Smoke Test → Promote. PR commits → QA; commits to `main` → PROD |
 
 ## Architecture: Clean Architecture + DDD
 
@@ -117,7 +116,7 @@ aws (host)  ──▶  core bootstrap  ──▶  infrastructure  ──▶  app
 |---|---|---|
 | **domain** (`core`) | Entities, value objects and domain services: `TenantId`, `Period`, `PullRequest`. Pure Java, no I/O. | Nothing (JDK only) |
 | **application** (`core`) | Use cases (`FanOutUseCase`, `IngestUseCase`), `JobExecutionRecorder`, and **ports**: the interfaces the use cases need, such as `SourceConfigRepository`, `GitHubPullRequestSource`, `GitHubPullRequestRepository`, `JobExecutionRepository`, `WorkItemPublisher`. | domain |
-| **infrastructure** (`core`) | Host-neutral **adapters**: GitHub API client, the persistence adapter (MongoDB repositories, `DataStoreAdmin`), the envelope DTOs and mappers, the inbound dispatcher (including correlation ID resolution and the logging context), the `WorkItemLease` interface, and the `SecretProvider` interface with its caching decorator. Each adapter has its own DTOs and mappers. | application, domain |
+| **infrastructure** (`core`) | Host-neutral **adapters**: GitHub API client, the persistence adapter (MongoDB repositories, `DataStoreHealth`), the envelope DTOs and mappers, the inbound dispatcher (including correlation ID resolution and the logging context), the `WorkItemLease` interface, and the `SecretProvider` interface with its caching decorator. Each adapter has its own DTOs and mappers. | application, domain |
 | **bootstrap** (`core`) | `AppConfig` (profile resolution) and `CoreWiring`, which builds every neutral adapter and use case from plain config values, a `SecretProvider` and a `WorkItemPublisher`. | everything in `core` |
 | **host module** (`aws`) | The Lambda entry point and event recognition, SQS batch responses, cloud adapters that implement core interfaces (`SqsWorkItemPublisher`, which picks the collector or aggregator queue by job type; `SqsWorkItemLease`; `AwsSecretsManagerSecretProvider`), SnapStart restore handling, and the host composition root (`AwsWiring`), which builds cloud SDK clients and calls `CoreWiring`. | `core`, that cloud's SDKs |
 
@@ -136,13 +135,13 @@ core/
       usecase/      # Use case implementations; collector-specific steps behind interfaces
       execution/    # JobExecutionRecorder
     infrastructure/
-      inbound/      # Host-neutral dispatcher: schedule tick, work item (correlation ID, outcome, retry delay), bootstrap, health check; WorkItemLease
+      inbound/      # Host-neutral dispatcher: schedule tick, work item (correlation ID, outcome, retry delay), health check; WorkItemLease
       messaging/    # Envelope DTOs and envelope<->command mappers (transport-neutral)
       github/       # GitHub adapter: client, dto/, mapper/; implements GitHubPullRequestSource
       persistence/  # The only place that knows the data is in MongoDB
-        DataStoreAdmin.java   # Neutral: provision, check health (used by bootstrap and health check)
+        DataStoreHealth.java  # Neutral: check health (used by the health check)
         mongodb/      # Repositories implementing the storage ports (Java driver), document/ (DTOs), mapper/,
-                      # collection naming, collection + index declarations, lazily created MongoClient
+                      # collection naming, lazily created MongoClient (no collection or index creation)
       secrets/      # SecretProvider interface + caching decorator (no vendor SDK)
     bootstrap/
       AppConfig.java          # Typed config for the active profile (LOCAL/QA/PROD)
@@ -156,12 +155,12 @@ aws/
     messaging/                # SqsWorkItemPublisher (queue by job type), SqsWorkItemLease (retry delay), dead-letter send
     secrets/                  # AwsSecretsManagerSecretProvider
     AwsWiring.java            # Host composition root: AWS SDK clients, endpoint override, calls CoreWiring once per environment
-  src/main/resources/config/  # aws-local.yaml, aws-qa.yaml, aws-prod.yaml (host-only settings: queue URLs, endpoint override)
+  src/main/resources/config/  # aws-local.yaml, aws-qa.yaml, aws-prod.yaml (host-only settings such as the endpoint override; no queue URLs or secret names)
   src/test/java/...
 .github/workflows/
-  pull-request.yml            # PR commits: build, test, deploy QA, bootstrap, smoke test, promote QA
-  main.yml                    # Commits to main: build, test, deploy PROD, bootstrap, smoke test, promote PROD
-  deploy-aws-lambda.yml       # Reusable: code upload, version publish, bootstrap, smoke test, alias promotion
+  pull-request.yml            # PR commits: build, test, deploy QA, smoke test, promote QA
+  main.yml                    # Commits to main: build, test, deploy PROD, smoke test, promote PROD
+  deploy-aws-lambda.yml       # Reusable: code upload, version publish, smoke test, alias promotion
 ```
 
 Adding Jira later means a new `core/.../infrastructure/jira/` adapter, possibly a new port in `application/port/out/`, its `raw_jira_tickets` collection and indexes, and a line in `CoreWiring`. Domain and use case code shouldn't need to change, except to add genuinely new business concepts. The matching metrics are a change in `opex-aggregator-worker`.
@@ -178,7 +177,7 @@ Adding another host later means a new module with its own entry point, queue tri
 - **Name interfaces for their role, not a vendor.** Interfaces, ports and the packages that hold them in `core` describe what they do (`SecretProvider`, `WorkItemPublisher`, `WorkItemLease`, `JobExecutionRepository`), never the technology behind them (no `SecretsManager*`, `Sqs*`, `Lambda*`, `EventBridge*`, `Mongo*` or `Azure*` interfaces). Only concrete implementations and their adapter packages carry the technology name (`AwsSecretsManagerSecretProvider`, `SqsWorkItemPublisher`, `MongoJobExecutionRepository` in `persistence/mongodb/`). ArchUnit enforces this for interfaces in `core`. GitHub, Jira and similar names are allowed in collector-specific ports, adapters and payloads (`GitHubPullRequestRepository`, `GitHubPullRequestSource`), because they name business data sources, not hosting or storage. The domain model they return (`PullRequest`) stays source-neutral, so another code host could reuse it.
 - **Depend on interfaces.** Use cases depend on ports, never on concrete adapters. Adapters implement ports.
 - **Constructor injection only.** Dependencies arrive through constructors as `final` fields. No `new` of collaborators inside business code, no static singletons, no service locators. Wiring happens only in the composition roots (`CoreWiring` and the host's wiring class). It's plain hand-written Java, with no reflection-based DI container such as Spring, to keep startup fast. If wiring outgrows that, Dagger 2 (compile-time) is the allowed upgrade.
-- **Credentials and config only enter through the composition roots.** The host wiring (`AwsWiring`) reads `AppConfig` and its host config, builds the host's `SecretProvider`, and passes it to `CoreWiring`. `CoreWiring` resolves secrets (`github-token`, `mongodb-uri`) and passes them as constructor parameters to the clients that need them. `SecretProvider` is used only by composition roots. Use cases and adapters never see it. Nothing else reads environment variables or the secret store.
+- **Credentials and config only enter through the composition roots.** The host wiring (`AwsWiring`) reads `AppConfig`, its host config and the host's environment variables (secret names, queue URLs), builds the host's `SecretProvider`, and passes it and the secret names to `CoreWiring`. `CoreWiring` resolves secrets (the GitHub token from the secret named by `OPEX_GITHUB_TOKEN_SECRET_NAME`, and `mongodb-uri`, `mongodb-user`, `mongodb-pass` from the secret named by `OPEX_MONGODB_SECRET_NAME`) and passes them as constructor parameters to the clients that need them. `SecretProvider` is used only by composition roots. Use cases and adapters never see it. Nothing else reads environment variables or the secret store.
 - **Build once per execution environment, connect after restore.** The object graph is built once per Lambda execution environment and reused across invocations. Under SnapStart, secrets are resolved and the MongoDB client is created lazily on first use after restore, never during snapshot initialisation.
 - **DTOs stay in their adapter.** GitHub JSON shapes, MongoDB documents, the message envelope and host event types are DTOs inside their adapter package. Mappers in that adapter convert DTO ⇄ domain at the boundary. A DTO never appears in a port signature or a domain/application class.
 - **Rich domain, thin edges.** Validation and invariants live in value objects and entities (for example, `Period` rejects end before start). The entry point, inbound dispatcher and adapters hold no business rules.
@@ -196,7 +195,7 @@ Adding another host later means a new module with its own entry point, queue tri
 
 ## CI/CD
 
-GitHub Actions runs every pipeline. Each run goes **Build → Test → Deploy → Bootstrap → Smoke Test → Promote**. This repo deploys only the collector function; `opex-aggregator-worker` deploys the aggregator from its own repo.
+GitHub Actions runs every pipeline. Each run goes **Build → Test → Deploy → Smoke Test → Promote**. This repo deploys only the collector function; `opex-aggregator-worker` deploys the aggregator from its own repo.
 
 | Trigger | Workflow | Deploys to |
 |---|---|---|
@@ -206,11 +205,10 @@ GitHub Actions runs every pipeline. Each run goes **Build → Test → Deploy �
 - **Build:** compile, Spotless check, build the deployment zip.
 - **Test:** unit, architecture, contract and Testcontainers integration tests (Docker is available on GitHub-hosted runners).
 - **Deploy (AWS):** authenticate with **GitHub OIDC**, assuming the environment's IAM role. No long-lived AWS keys are stored in GitHub. Upload the zip as the function's code and publish a new version. Never change the function's configuration (memory, timeout, environment variables, role) in the pipeline: `opex-infra-cdk` owns it, and each published version picks up its current values.
-- **Bootstrap:** invoke the new version with `{"mode": "bootstrap"}`. Additive and idempotent.
 - **Smoke test:** invoke the new version with `{"mode": "health-check"}`.
 - **Promote:** only if the smoke test passed, point the `live` alias at the new version. If it failed, `live` stays where it was and the run fails. The schedule and the event source mapping invoke `live` only.
 - **Shared QA:** all PRs deploy to the same QA environment, so the latest PR deploy wins. A per-environment `concurrency` group queues deploys so they never overlap.
-- **Fork PRs** get no OIDC token, so they run Build and Test only and skip Deploy, Bootstrap, Smoke Test and Promote.
+- **Fork PRs** get no OIDC token, so they run Build and Test only and skip Deploy, Smoke Test and Promote.
 - Per-environment values (role ARN, region, function name) are stored as GitHub Environment variables (`qa`, `prod`), set to match what `opex-infra-cdk` provisions. Never hard-code them in workflows.
 
 ### Branching and merging
@@ -255,12 +253,12 @@ These commands are placeholders until the build is set up. Keep this section acc
 - **Keep work inside the function timeout.** A work item must finish well within the function timeout, and the queue's visibility timeout stays above it, so there's no lease heartbeat. Prefer smaller work items over long-running ones.
 - **Keep tenants isolated.** Every query, write, cache key and log line carries the tenant ID. Never mix tenants in one work item.
 - **Respect source rate limits.** Handle GitHub's rate-limit headers and 403/429 with exponential backoff, capped at about 10 seconds of total waiting per work item. If the request still fails, fail the work item so the queue redelivers it. Never sleep until a rate limit resets.
-- **Carry the correlation ID.** Fan-out generates one per published work item (ingest and aggregate-only recovery); ingest copies it onto the chained aggregate; a work item received without one gets a new one before anything else. The inbound dispatcher puts the tenant ID, correlation ID and message ID in the SLF4J MDC for the duration of the work item and clears them afterwards, so every log line includes them in the JSON output. Use cases and adapters don't pass them around for logging. Generate correlation IDs per work item, never during SnapStart initialisation.
-- **Record job executions.** Every ingest attempt is recorded in the shared job execution document for its queue message (keyed on message ID), which holds the message's tenant, collector, job type, source unit, period and correlation ID, plus a top-level status and an attempts array (start, end, status). Write the top-level status with a conditional update so it never changes once it's `SUCCEEDED`. The record is otherwise informational. Never use it to lock or gate execution. Failure reasons are short and categorised, and contain no tokens or personal data.
-- **Declare collections and indexes in code.** Every collection and index this worker relies on (`raw_*`, including the index the aggregator reads by, and the shared `job_executions` with its TTL and tenant + correlation ID indexes) is declared in `persistence/mongodb/` and created by the bootstrap invocation, never by hand. Keep the `job_executions` declaration identical to `opex-aggregator-worker`'s; change it in both repos together.
+- **Carry the correlation ID.** Fan-out generates one per published ingest work item; ingest copies it onto the chained aggregate; a work item received without one gets one derived from its message ID before anything else. The inbound dispatcher puts the tenant ID, correlation ID and message ID in the SLF4J MDC for the duration of the work item and clears them afterwards, so every log line includes them in the JSON output. Use cases and adapters don't pass them around for logging. Create correlation IDs per work item, never during SnapStart initialisation.
+- **Record job executions.** Each work-item chain has one shared job execution document keyed by its correlation ID, holding tenant, collector, source unit, `periodStart`, `periodEnd`, `status`, `collectedAt` and `aggregatedAt`. This worker creates it and writes only the collection fields: `COLLECTING`, `COLLECTION_FAILED`, `COLLECTION_REJECTED`, `COLLECTED`, and `collectedAt` (set once, before publishing the chained aggregate). Statuses only move forward: never overwrite `COLLECTED` with a collection status, or any aggregation status. If `collectedAt` is already set, skip collection and only publish the chained aggregate. The record is otherwise informational. Never use it to lock or gate execution.
+- **Never create collections or indexes, or set retention.** The data store's owner manages them. Document the indexes and retention this worker's queries need in the persistence and job executions designs, and flag any new need in the PR. Keep the `job_executions` document identical to `opex-aggregator-worker`'s; change it in both repos together.
 - **Document the shared shapes.** The `raw_*` document shapes the aggregator reads, and the shared `job_executions` document, are documented in the persistence design. Changes to them are flagged in the PR for a matching change in `opex-aggregator-worker`.
 - **Use UTC** everywhere for timestamps and time windows (`Instant`, never `LocalDateTime` for event times).
-- **Add a new source the same way as GitHub:** an adapter in `core/.../infrastructure/<source>/` with its own DTOs and mappers, implementing an application port; a `collector` enum value and payload in the AsyncAPI spec; its `raw_<vendor>_<vendor events>` collection declared in `persistence/mongodb/`; wiring in `CoreWiring`; and fixture-based tests.
+- **Add a new source the same way as GitHub:** an adapter in `core/.../infrastructure/<source>/` with its own DTOs and mappers, implementing an application port; a `collector` enum value and payload in the AsyncAPI spec; its `raw_<vendor>_<vendor events>` document shape and required indexes documented in the persistence design; wiring in `CoreWiring`; and fixture-based tests.
 - **Add a new host the same way as AWS:** a new module with its entry point, queue trigger handling, cloud adapters implementing `core` interfaces, a host composition root that calls `CoreWiring`, an AsyncAPI binding and a deploy workflow. No changes to `core`.
 - Run `./gradlew build` before saying a change is done, and report failures honestly.
 
@@ -277,10 +275,22 @@ The app runs under one of three profiles, chosen by the `OPEX_PROFILE` environme
 - **Profile handling lives only in the composition roots.** `AppConfig` resolves the profile once and loads that profile's file. The wiring classes pass plain values (collection names, secret names, endpoints) to the adapters. Domain, application and adapter code never check which profile is active.
 - **Fail fast.** A missing or unknown `OPEX_PROFILE`, or a missing required setting, stops startup with a clear error. There's no silent default to PROD.
 - **Collection names are prefixed with the environment,** for example `qa_raw_github_prs`. Ingest writes curated source data to `<env>_raw_<vendor>_<vendor events>` (`raw_github_prs`, `raw_sonarqube_projects`, `raw_pagerduty_incidents`, `raw_jira_tickets`). Job executions go to `<env>_job_executions`. The prefix is the lowercase profile plus `_`. It's applied in one place in the persistence adapter (a single collection-naming helper fed by `AppConfig`), never by hand-written prefixed names elsewhere. The aggregator uses the same prefix rule, so both workers in one environment see the same collections, including the shared `<env>_job_executions`.
-- **Queue addresses** (collector queue, aggregator queue) are host configuration, read by `AwsWiring` and given to `SqsWorkItemPublisher`. LOCAL creates both queues in MiniStack.
-- **Config files hold no secrets.** Credentials always come from the host's secret store through `SecretProvider` (`github-token`, `mongodb-uri`), in every profile:
-  - **QA / PROD (AWS):** real AWS Secrets Manager in that environment's account. `mongodb-uri` is the environment's one shared Atlas secret, used by every opex service that reaches Atlas.
-  - **LOCAL:** **MiniStack** running as a local Docker container emulates Secrets Manager and SQS. `aws-local.yaml` sets the AWS endpoint override to MiniStack, and `AwsWiring` applies it to every AWS SDK client. No other code knows it's talking to MiniStack. Seed the local secrets into MiniStack yourself (including a `mongodb-uri` for the Atlas free-tier cluster) and never commit their values. LOCAL uses `local_`-prefixed collections, so it never touches QA or PROD data.
+- **Environment variables.** Every profile reads the same variables; a missing one stops startup:
+
+  | Variable | Holds |
+  |---|---|
+  | `OPEX_PROFILE` | `LOCAL`, `QA` or `PROD` |
+  | `OPEX_MONGODB_SECRET_NAME` | Name of the shared MongoDB secret (by convention `opex/<env>/shared/mongodb`) |
+  | `OPEX_GITHUB_TOKEN_SECRET_NAME` | Name of the GitHub token secret |
+  | `OPEX_COLLECTOR_QUEUE_URL` | Collector queue |
+  | `OPEX_COLLECTOR_DLQ_URL` | Collector dead-letter queue (explicit dead-letter sends) |
+  | `OPEX_AGGREGATOR_QUEUE_URL` | Aggregator queue (chained aggregate work items) |
+
+  `opex-infra-cdk` sets them in QA and PROD. For LOCAL, set them yourself to the MiniStack secrets and queues.
+- **Queue addresses** are host configuration: `AwsWiring` reads them from the environment variables above and gives them to `SqsWorkItemPublisher` and the dead-letter sender. LOCAL creates all three queues in MiniStack.
+- **Config files hold no secrets.** Credentials always come from the host's secret store through `SecretProvider` (the GitHub token, `opex/<env>/shared/mongodb`), in every profile:
+  - **QA / PROD (AWS):** real AWS Secrets Manager in that environment's account. `opex/<env>/shared/mongodb` is the environment's one shared Atlas secret, used by every opex service that reaches Atlas.
+  - **LOCAL:** **MiniStack** running as a local Docker container emulates Secrets Manager and SQS. `aws-local.yaml` sets the AWS endpoint override to MiniStack, and `AwsWiring` applies it to every AWS SDK client. No other code knows it's talking to MiniStack. Seed the local secrets into MiniStack yourself (including `opex/local/shared/mongodb` with the three keys for the Atlas free-tier cluster) and never commit their values. LOCAL uses `local_`-prefixed collections, so it never touches QA or PROD data.
 - Cloud accounts, regions and the Atlas clusters, users and network access for QA and PROD are set outside this repo (`opex-infra-cdk` and the Atlas project). Never guess or hard-code them here.
 
 ## Decided
@@ -290,33 +300,32 @@ The app runs under one of three profiles, chosen by the `OPEX_PROFILE` environme
 - Host neutrality: `core` has no cloud SDK or host-library dependency; interfaces are named for roles, implementations for technologies
 - Split: ingest runs here; aggregate runs in `opex-aggregator-worker`. Each has its own function, queue, dead-letter queue, concurrency cap of 5 and pipeline
 - Hosting (AWS): one Lambda function outside any VPC, Java 17, zip packaging, SnapStart on published versions
-- Triggers: EventBridge Scheduler (fan-out), SQS event source mapping on the collector queue (ingest work items), direct invocation by the pipeline (bootstrap, health check), all on the `live` alias except pipeline invocations of the new version
+- Triggers: EventBridge Scheduler (fan-out), SQS event source mapping on the collector queue (ingest work items), direct invocation by the pipeline (health check), all on the `live` alias except pipeline invocations of the new version
 - Data access: storage-neutral repository ports; MongoDB only inside the persistence adapter, which uses the MongoDB Java driver against Atlas directly
-- Atlas network access: IP access list open to all addresses; TLS plus the environment's database user; connection string in the secret store as `mongodb-uri`, one secret per environment shared by every opex service
+- Atlas network access: IP access list open to all addresses; TLS plus the environment's database user; connection string and user in the secret store as `opex/<env>/shared/mongodb` (`mongodb-uri`, `mongodb-user`, `mongodb-pass`), one secret per environment shared by every opex service
 - Infrastructure: provisioned with CDK in `opex-infra-cdk`, not this repo
 - Profiles: `LOCAL`, `QA`, `PROD` via `OPEX_PROFILE`; collections prefixed by environment (`qa_raw_github_prs`, `qa_job_executions`)
 - Collection naming: ingest → `<env>_raw_<vendor>_<vendor events>`; job executions → `<env>_job_executions`
-- Collection ownership: this worker declares and bootstraps `raw_*` (including the index the aggregator reads by); `job_executions` is shared and declared identically in both repos, so either bootstraps it first and a mismatch fails bootstrap; the aggregator owns `daily_metrics`
+- Collection ownership: this worker owns the `raw_*` document shapes; the `job_executions` document is shared and defined identically in both repos; the aggregator owns `daily_metrics`. Collections, indexes and retention are managed by the data store's owner, never by this worker
 - Shared shapes: envelope (each queue's consumer owns its contract), `raw_*` documents (owned here), job execution document (identical in both repos); each repo has its own copy with contract tests; additive changes only
-- Collections and indexes: declared in code, created by the bootstrap invocation on every deploy
 - Tenant source configuration: MongoDB Atlas, owned and written by `opex-web-api` (read-only here)
-- GitHub auth: one shared PAT in the host's secret store as `github-token` (AWS Secrets Manager on AWS), read through `SecretProvider`. Tenants never see it.
+- GitHub auth: one shared PAT stored as plaintext in the host's secret store (AWS Secrets Manager on AWS, named by `OPEX_GITHUB_TOKEN_SECRET_NAME`), read through `SecretProvider`. Tenants never see it.
 - Secrets: `SecretProvider` is a neutral interface in `core`, used only by composition roots
 - Idempotency: natural-key bulk upserts; no separate idempotency store
 - AsyncAPI spec: `asyncapi.yaml` at the repo root, transport-neutral channels with SQS as the AWS binding; the consumer owns each message (ingest here, aggregate in `opex-aggregator-worker`, copied here); message classes written by hand, with sync tests
 - Ingest: pulls and curates a UTC date range, then publishes a chained aggregate work item for it, with the same correlation ID, to the aggregator queue
-- Correlation ID: `correlationId` in the envelope (optional), created by fan-out per work item, carried from ingest to its chained aggregate, generated on receipt when missing, stored on job executions and logged on every work-item line (MDC)
-- Job executions: `<env>_job_executions` collection, one document per queue message with a top-level status that never downgrades from `SUCCEEDED` and an attempts array
-- Recovery: daily fan-out publishes per tenant × repo one ingest range, from the day after the latest `SUCCEEDED` ingest `periodEnd` to yesterday, and, when needed, one aggregate-only range to the aggregator queue, from the day after the latest `SUCCEEDED` aggregate `periodEnd` to the latest `SUCCEEDED` ingest `periodEnd`; both capped by the recovery window. The aggregator has no schedule
+- Correlation ID: `correlationId` in the envelope (optional), created by fan-out per work item, carried from ingest to its chained aggregate, derived from the message ID on receipt when missing or malformed, the job execution's key and logged on every work-item line (MDC)
+- Job executions: `<env>_job_executions` collection, one document per work-item chain keyed by correlation ID, with forward-only `status`, `collectedAt` (set once; the success signal) and `aggregatedAt` (the aggregator's)
+- Recovery: daily fan-out publishes per tenant × repo one ingest range, from the day after the latest collected `periodEnd` to yesterday, capped by the recovery window. It publishes no aggregate work; aggregates are chained only from successful ingests, and a failed aggregate is recovered from the aggregator's dead-letter queue. The aggregator has no schedule
 - Rate limits: exponential backoff capped at ~10 s, then fail the work item for redelivery
 - Concurrency: at most 5 concurrent ingest work items: event source mapping with batch size 1 and maximum concurrency 5 (the aggregator's 5 is separate)
 - Retries: up to 3 retries for transient failures (4 attempts total; SQS `maxReceiveCount` 4), each after a short retry delay set by the worker; work items that can never succeed go straight to the dead-letter queue
 - Lease: no heartbeat; queue visibility timeout 6 × the function timeout
 - Recovery window: 7 days (per-profile setting)
 - Consumers of the stored data, other than the aggregator, are out of scope
-- CI/CD: GitHub Actions, Build → Test → Deploy → Bootstrap → Smoke Test → Promote; PR commits → shared QA, commits to `main` → PROD automatically
+- CI/CD: GitHub Actions, Build → Test → Deploy → Smoke Test → Promote; PR commits → shared QA, commits to `main` → PROD automatically
 - Branching: no direct commits to `main`; PRs from `feature/<kebab-case-description>` branches, squash merge only
-- Deploy (AWS): GitHub OIDC role per environment; upload code, publish a version, bootstrap and smoke-test that version, then move the `live` alias to it
+- Deploy (AWS): GitHub OIDC role per environment; upload code, publish a version, smoke-test that version, then move the `live` alias to it
 - Ownership: `opex-infra-cdk` owns the function's configuration, alias, event source mapping and schedule; the pipeline owns the code, versions and the alias's target
 - Smoke test: health-check invocation that reaches Atlas and touches no data
 - Process: spec-driven development with the `linked-intent-dev` skill (mandatory)
