@@ -23,7 +23,7 @@ It lives in `core/.../infrastructure/persistence/`. `DataStoreHealth` sits in th
 
 `MongoClientHolder` creates one `MongoClient` lazily, on first use, and reuses it for the life of the execution environment. Creation is thread-safe; first use is always inside an invocation. Building the object graph during SnapStart initialisation therefore never opens a connection or reads `opex/<env>/shared/mongodb`, and the snapshot holds no connection or secret.
 
-`CoreWiring` passes the holder a memoised supplier of the MongoDB settings. On first call it reads, through `SecretProvider`, the secret named by `OPEX_MONGODB_SECRET_NAME` (by convention `opex/<env>/shared/mongodb`), which `AwsWiring` passes in as a plain value, and takes `mongodb-uri`, `mongodb-user` and `mongodb-pass` from it. The client is built from `mongodb-uri`, with `mongodb-user` and `mongodb-pass` applied as the credential (SCRAM, authentication database `admin`), so credentials never need to be embedded in the URI.
+`CoreWiring` passes the holder a memoised supplier of the MongoDB settings. On first call it reads, through `SecretProvider`, the secret named by `OPEX_MONGODB_SECRET_NAME` (by convention `opex/<env>/shared/mongodb`), which `AwsWiring` passes in as a plain value, and takes `mongodb-uri`, `mongodb-user`, `mongodb-pass` and `mongodb-database` from it. The client is built from `mongodb-uri`, with `mongodb-user` and `mongodb-pass` applied as the credential (SCRAM, authentication database `admin`), so credentials never need to be embedded in the URI.
 
 | Driver setting | Value | Why |
 |---|---|---|
@@ -38,17 +38,11 @@ It lives in `core/.../infrastructure/persistence/`. `DataStoreHealth` sits in th
 
 ### Database binding
 
-Each environment has its own database on the one Atlas cluster. Its name is the required per-profile setting `dataStore.database`:
+Each environment has its own database on the one Atlas cluster (`opex_local`, `opex_qa` or `opex_prod`). Its name is the `mongodb-database` key of the same secret, read with the other three keys on first use. No environment variable or config file names it.
 
-| Profile | `dataStore.database` |
-|---|---|
-| `LOCAL` | `opex_local` |
-| `QA` | `opex_qa` |
-| `PROD` | `opex_prod` |
+`MongoClientHolder` is the only place that selects a database. Alongside the client, it hands out the `MongoDatabase` named by `mongodb-database`, and every repository and `DataStoreHealth` works through that object. Nothing else calls `getDatabase`. Any database name in the path of `mongodb-uri` is ignored, so the URI decides only where the cluster is and how to connect.
 
-There's no default: a missing value stops startup. Every opex service in an environment uses the same database.
-
-`MongoClientHolder` is the only place that selects a database. Alongside the client, it hands out the `MongoDatabase` for `dataStore.database`, and every repository and `DataStoreHealth` works through that object. Nothing else calls `getDatabase`. Any database name in the path of `mongodb-uri` is ignored, so the URI decides only where the cluster is and how to connect.
+A missing or empty key in the secret (`mongodb-uri`, `mongodb-user`, `mongodb-pass` or `mongodb-database`) fails the first use with a configuration error naming the key, never its value. The health check resolves all four keys, so a deploy whose secret lacks one fails the smoke test.
 
 ## Collection names
 
@@ -194,8 +188,7 @@ The raw PR fixtures are generated from these tests' documents, so the fixtures t
 |---|---|---|---|
 | Lazy client creation in a holder | Create on first use | Create in `CoreWiring`; create in a SnapStart `afterRestore` hook | Nothing connection-related can be in the snapshot, and the code is the same on every host. A restore hook is AWS-specific and would still need a lazy fallback for non-SnapStart runs. |
 | Pool size 2 | 2 | Driver default (100) | One work item per invocation needs one connection, plus one for monitoring overlap. Ten environments across both workers stay tiny against Atlas limits. |
-| The database is chosen by `dataStore.database`, bound once in `MongoClientHolder` | The database named in the `mongodb-uri` path; each repository calling `getDatabase` itself | The URI comes from a secret shared by every opex service, so the environment's database stays visible in this repo's profile config. One binding point means no repository can reach another database by mistake. |
-| `dataStore.database` is required, with no default | A default such as `opex`; deriving it from the profile | A missing setting fails at startup instead of writing to the wrong database. The profile config states the name outright. |
+| The database is named by `mongodb-database` in the shared secret, bound once in `MongoClientHolder` | A per-profile config setting; an environment variable; the database named in the `mongodb-uri` path; each repository calling `getDatabase` itself | The secret already describes the environment's Atlas access for every opex service, so all of them agree on the database without each repeating it in config. An explicit key doesn't depend on how the URI is written. One binding point means no repository can reach another database by mistake. |
 | `raw_github_prs` is a time-series collection with `meta` = `{tenantId, repo}` and time = `mergedAt` | An ordinary collection with natural-key upserts and a unique index | A merged PR is a finished event, read by tenant, repo and merge time, which is what time-series storage is built for. Upserts and uniqueness are given up for it. |
 | `meta` holds the tenant and repo, not the PR number | `meta` = `prKey` | MongoDB groups documents with the same `meta` into buckets. A per-PR `meta` would give every PR its own bucket, losing the storage and query benefits. |
 | Idempotency by deleting the work item's range, then inserting | Plain inserts; upserts (unsupported on time-series) | Retries and re-runs must not duplicate PRs. Deleting by `meta` and time range needs no unique index. Two runs of the same range at the same moment can still store a PR twice, which is accepted as rare. |

@@ -128,7 +128,7 @@ The host turns outcomes into actions, as the HLD describes. For *rejected*, the 
 
 - **`healthCheck()`** does three things, in order:
   1. Confirms the configuration resolved (wiring completed).
-  2. Resolves the GitHub token secret and the three keys of the MongoDB secret through the lazily resolved secret holders. This proves the secrets are readable, without logging them.
+  2. Resolves the GitHub token secret and the four keys of the MongoDB secret (`mongodb-uri`, `mongodb-user`, `mongodb-pass`, `mongodb-database`) through the lazily resolved secret holders. This proves the secrets are readable, without logging them.
   3. Calls `DataStoreHealth.checkHealth()`.
 
   It returns a report of `{"status": "UP", "checks": {"config": "UP", "secrets": "UP", "dataStore": "UP"}}`. It reads no stored data and calls no external source. GitHub reachability isn't checked, because that would spend the shared rate limit on every deploy.
