@@ -59,9 +59,9 @@ Collection: `raw_github_prs`, a **time-series collection** with `timeField: "mer
 | Field | BSON type | Meaning |
 |---|---|---|
 | `mergedAt` | date | When the PR was merged. The time field |
-| `meta.tenantId` | string | Tenant UUID |
+| `meta.tenantId` | ObjectId | The tenant's `ObjectId` |
 | `meta.repo` | string | Source unit: lowercase `owner/repo` |
-| `prKey` | string | `<tenantId>:<repo>:<number>`, the PR's identity across stores |
+| `prKey` | string | `<tenantId>:<repo>:<number>`, with the tenant ID as 24 lowercase hex characters; the PR's identity across stores |
 | `number` | int32 | PR number |
 | `author.id` | int64 | GitHub numeric user ID of the PR author |
 | `author.isBot` | bool | Whether the author is a bot account |
@@ -82,8 +82,8 @@ Example:
 ```json
 {
   "mergedAt": { "$date": "2026-11-22T15:42:10Z" },
-  "meta": { "tenantId": "0b741cf9-68eb-4c78-a7cc-6835c0b0bf74", "repo": "acme/widgets" },
-  "prKey": "0b741cf9-68eb-4c78-a7cc-6835c0b0bf74:acme/widgets:1287",
+  "meta": { "tenantId": { "$oid": "6b0480d6e2f81b78584bc4d6" }, "repo": "acme/widgets" },
+  "prKey": "6b0480d6e2f81b78584bc4d6:acme/widgets:1287",
   "number": 1287,
   "author": { "id": { "$numberLong": "5832190" }, "isBot": false },
   "createdAt": { "$date": "2026-11-20T09:15:03Z" },
@@ -175,6 +175,7 @@ No driver or BSON type crosses the adapter boundary.
 Repository and `DataStoreHealth` tests run against a MongoDB Testcontainer on the same major version as the Atlas cluster. Test setup creates `raw_github_prs` as a time-series collection with the same options as in Atlas. They cover:
 
 - range replacement: processing a range twice leaves the same documents, and adjacent days and other tenants and repos are untouched;
+- that tenant IDs are written and filtered as `ObjectId`s, never strings;
 - the status rules under repeated and out-of-order writes;
 - the recovery query;
 - job execution writes into a collection that doesn't exist yet, which MongoDB creates on first write;

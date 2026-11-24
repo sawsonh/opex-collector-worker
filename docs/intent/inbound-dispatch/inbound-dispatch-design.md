@@ -39,14 +39,14 @@ It is host-neutral. The AWS host builds it from an SQS record: the body, `messag
 The dispatcher handles one work item per call, in this order:
 
 1. **Logging context.** Put `messageId` in the MDC.
-2. **Envelope.** Parse the envelope string with the work-item contract's mapper.
+2. **Envelope.** Read the envelope string with the work-item contract's parser (`readEnvelope`).
    - If it can't be parsed as an envelope, the outcome is *rejected* with `ENVELOPE_UNPARSEABLE`, logged with the message ID only.
 3. **Correlation ID.** Resolve the correlation ID (see **Correlation ID resolution**), then put `tenantId` (when readable) and `correlationId` in the MDC.
-4. **Command.** Map the envelope to an ingest command. Mapping validates the following, in this order; the first failure rejects the message with that category, and no job execution is recorded:
+4. **Command.** Map the envelope to an ingest command (`toCommand`). Mapping validates the following, in this order; the first failure rejects the message with that category, and no job execution is recorded:
 
    | Check | Rejection category |
    |---|---|
-   | `tenantId` is a UUID | `INVALID_TENANT` |
+   | `tenantId` is 24 hexadecimal characters (any case; held in lowercase) | `INVALID_TENANT` |
    | `jobType` is `ingest` | `WRONG_JOB_TYPE` |
    | `collector` has a registered ingest handler | `UNKNOWN_COLLECTOR` |
    | `periodStart` and `periodEnd` are ISO dates; start ≤ end; `periodEnd` is before today (UTC), so no day still in progress is collected; and the range spans at most the recovery window (7 days) | `INVALID_PERIOD` |
@@ -87,7 +87,7 @@ It's resolved inside `workItem`, so it's never created during SnapStart initiali
 | MDC key | Set at | Value |
 |---|---|---|
 | `messageId` | Step 1 | The delivery's message ID |
-| `tenantId` | Step 3, if the envelope's `tenantId` is present | The raw envelope value, after a UUID format check. A non-UUID value isn't logged |
+| `tenantId` | Step 3, if the envelope's `tenantId` is present | The tenant ID in lowercase, after the 24-hex-character format check. A value in any other form isn't logged |
 | `correlationId` | Step 3 | The resolved correlation ID |
 
 The host's JSON log encoder writes MDC keys as top-level fields. Use cases and adapters log normally and never pass these values around for logging.
@@ -159,4 +159,4 @@ The host turns outcomes into actions, as the HLD describes. For *rejected*, the 
 - `docs/high-level-design.md`: § One function, three triggers; § Correlation IDs; § Concurrency, retries and dead-lettering; § Logging
 - `docs/intent/job-executions/job-executions-design.md`: recording inside the handler
 - `docs/intent/persistence/persistence-design.md`: `DataStoreHealth`
-- Work-item contract design (`MSG`): envelope parsing and payload validation (to be written)
+- `docs/intent/work-item-contract/work-item-contract-design.md`: envelope parsing, mapping and payload validation

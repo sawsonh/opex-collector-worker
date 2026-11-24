@@ -28,7 +28,7 @@ Collection: `job_executions`, in the environment's database. One document per co
 | Field | BSON type | Written by | Meaning |
 |---|---|---|---|
 | `_id` | string | Collector (on create) | The correlation ID, a lowercase canonical UUID |
-| `tenantId` | string | Collector (on create) | Tenant UUID |
+| `tenantId` | ObjectId | Collector (on create) | The tenant's `ObjectId` |
 | `collector` | string | Collector (on create) | The external source: `github`, … |
 | `sourceUnit` | string | Collector (on create) | The source unit within that source, normalised (see **Source unit**) |
 | `periodStart` | string | Collector (on create) | `yyyy-MM-dd`, UTC, inclusive |
