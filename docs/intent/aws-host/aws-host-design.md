@@ -125,7 +125,7 @@ A secret that is missing, binary-only, empty, not a JSON object where one is nee
    Each file is complete and validated like the core files: unknown keys, malformed URLs and unknown regions stop start-up. `aws-qa.yaml` and `aws-prod.yaml` are present and empty of overrides.
 4. Build `SqsClient` and `SecretsManagerClient` with the URL-connection HTTP client, the default credentials provider, and the endpoint override and region when set.
 5. Build `AwsSecretsManagerSecretProvider` and wrap it in `CachingSecretProvider`.
-6. Build `SqsWorkItemPublisher` with the SQS client and the collector and aggregator queue URLs.
+6. Build `SqsWorkItemPublisher` with the SQS client, a `WorkItemWriter` and the collector and aggregator queue URLs.
 7. Call `CoreWiring` with the secret provider, the two secret names, the publisher and `Clock.systemUTC()`. It returns the dispatcher.
 8. Build the dead-letter sender and the lease factory with the SQS client and the collector queue and dead-letter queue URLs.
 
