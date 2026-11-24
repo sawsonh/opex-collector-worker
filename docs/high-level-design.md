@@ -42,7 +42,7 @@ The entry point recognises the event shape (scheduler event, SQS event, or a `{"
 
 ### Date ranges
 
-Each work item covers an inclusive UTC date range (`periodStart`..`periodEnd`). On a healthy run that range is a single day: yesterday. The "delta" for a source unit is the range from the day after its last successfully ingested date up to yesterday. It isn't a timestamp watermark. A work item's result depends only on its inputs (tenant, source unit, date range), so any range can be re-run at any time and produces the same stored result. Overlapping ranges are safe because stored data is keyed per PR and per metric-day, not per range.
+Each work item covers an inclusive UTC date range (`periodStart`..`periodEnd`). On a healthy run that range is a single day: yesterday. The "delta" for a source unit is the range from the day after its last successfully ingested date up to yesterday. It isn't a timestamp watermark. A work item's result depends only on its inputs (tenant, source unit, date range), so any range can be re-run at any time and produces the same stored result. Overlapping ranges are safe because each work item replaces exactly the days in its range.
 
 ### Correlation IDs
 
@@ -393,7 +393,7 @@ The Atlas cluster is provisioned and paid for outside this repo.
 - The collector Lambda function (Java 17 runtime, 1024 MB, 5-minute timeout, SnapStart on published versions) with placeholder code, never updated by CDK afterwards; its environment variables (`OPEX_PROFILE`; the secret names in `OPEX_MONGODB_SECRET_NAME` and `OPEX_GITHUB_TOKEN_SECRET_NAME`; the queue URLs in `OPEX_COLLECTOR_QUEUE_URL`, `OPEX_COLLECTOR_DLQ_URL` and `OPEX_AGGREGATOR_QUEUE_URL`); and a `live` alias, whose version CDK sets only at creation.
 - The SQS **collector queue** with a visibility timeout of 6 × the function timeout (30 minutes), a redrive policy to its own dead-letter queue with `maxReceiveCount` 4, and the dead-letter queue itself.
 - An SQS event source mapping from the collector queue to the collector's `live` alias with batch size 1, maximum concurrency 5 and `ReportBatchItemFailures`.
-- An EventBridge Scheduler job that invokes the collector's `live` alias daily, with 2 retry attempts.
+- An EventBridge Scheduler job that invokes the collector's `live` alias daily at 02:00 UTC, with 2 retry attempts.
 - The **aggregator queue** and its consumer are provisioned for `opex-aggregator-worker`; the collector only needs its URL and permission to send to it.
 - A Secrets Manager secret holding the GitHub token as plaintext (value set outside CDK), named in `OPEX_GITHUB_TOKEN_SECRET_NAME`. The environment's shared `opex/<env>/shared/mongodb` secret is used, not provisioned, by this repo.
 - IAM:
