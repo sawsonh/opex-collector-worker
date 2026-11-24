@@ -115,14 +115,21 @@ If setting the delay fails, the dispatcher logs it at `WARN` and still returns *
 
 - `Succeeded`
 - `Failed(FailureCategory)`
-- `Rejected(RejectionCategory)`
+- `Rejected(RejectionCategory, detail, correlationId)`
+
+A rejection carries:
+
+- its **detail**: the short text naming the field or rule that failed, never its value (from the work-item contract's `Rejection`, or from the handler). It may be absent for a handler's rejection;
+- the work item's **resolved correlation ID**. It's absent only for `ENVELOPE_UNPARSEABLE`, which is decided before the correlation ID is resolved.
+
+The host needs both to label the dead-lettered message, because a rejected message is no longer processed by `core`.
 
 The categories are fixed enums, never free text, so they can't carry tokens or personal data. Rejection categories:
 
 - from mapping: `ENVELOPE_UNPARSEABLE`, `INVALID_TENANT`, `WRONG_JOB_TYPE`, `UNKNOWN_COLLECTOR`, `INVALID_PERIOD`, `INVALID_PAYLOAD`;
 - from a handler's permanent failures: categories each collector defines, such as `SOURCE_UNIT_NOT_FOUND`.
 
-The host turns outcomes into actions, as the HLD describes. For *rejected*, the AWS host attaches the rejection category to the dead-letter message as a message attribute.
+The host turns outcomes into actions, as the HLD describes. For *rejected*, the AWS host attaches the category, the detail and the correlation ID to the dead-letter message as message attributes (`AWS`).
 
 ## Health check
 
@@ -143,6 +150,7 @@ The host turns outcomes into actions, as the HLD describes. For *rejected*, the 
 | A missing or malformed `correlationId` is derived from the message ID | Reject the message; keep the malformed value; a random UUID | The correlation ID must never block work, and it keys the job execution, so redeliveries of one message must land on one document; a random UUID would create a new document per delivery. Must match `opex-aggregator-worker`. |
 | The dispatcher catches every exception from the handler and returns *failed* `UNEXPECTED` | Let exceptions reach the host | The host gets exactly three outcomes to handle. A bug still reaches the dead-letter queue through the redrive policy after 4 attempts. |
 | Exponential retry delay of 1, 2, then 4 minutes, and 0 on the last attempt | A fixed delay; leave the visibility timeout | Transient GitHub and Atlas problems usually clear within minutes. A zero delay on the last attempt sends the message to the dead-letter queue promptly, instead of holding it for minutes for no benefit. |
+| A rejection carries its detail and the resolved correlation ID | The category only | The dead-lettered message is what an operator sees first; with the detail and correlation ID on it, they can find the cause and the job execution without searching the logs. Matches `opex-aggregator-worker`'s dead-letter attributes. |
 | One routing map from `collector` to an ingest handler, built in `CoreWiring` | A `switch` in the dispatcher; a handler per message class | A new collector is a new map entry, with no change to the dispatcher. |
 | Health check resolves secrets and pings the data store, but doesn't call GitHub | Also call GitHub `/rate_limit` | It costs no rate limit and has no external dependency on every deploy. A bad GitHub token shows up on the first work item instead, which is accepted. |
 

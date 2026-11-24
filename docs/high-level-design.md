@@ -38,7 +38,7 @@ Environments are isolated by **database**: one Atlas cluster holds one database 
 | Work item | The SQS event source mapping on the collector queue | Processes one ingest work item |
 | Health check | The deploy pipeline, by direct invocation | Confirms the new version can start, read its secrets and reach Atlas |
 
-The entry point recognises the event shape (scheduler event, SQS event, or a `{"mode": ...}` payload) and calls the matching host-neutral dispatcher operation. Nothing runs between invocations, and Lambda scales to zero by itself.
+The entry point recognises the event shape (an SQS event, or a `{"mode": ...}` payload: `fan-out`, which the schedule sends, or `health-check`) and calls the matching host-neutral dispatcher operation. Nothing runs between invocations, and Lambda scales to zero by itself.
 
 ### Date ranges
 
@@ -204,7 +204,7 @@ flowchart LR
 ```mermaid
 flowchart LR
   subgraph host_aws["aws module (Lambda host)"]
-    EP["LambdaEntryPoint<br/>scheduler / SQS / mode payload"]
+    EP["LambdaEntryPoint<br/>SQS / mode payload"]
     SQSP["SqsWorkItemPublisher"]
     SQSL["SqsWorkItemLease"]
     ASM["AwsSecretsManagerSecretProvider"]
@@ -396,7 +396,7 @@ The Atlas cluster is provisioned and paid for outside this repo.
 - The collector Lambda function (Java 17 runtime, 1024 MB, 5-minute timeout, SnapStart on published versions) with placeholder code, never updated by CDK afterwards; its environment variables (`OPEX_PROFILE`; the secret names in `OPEX_MONGODB_SECRET_NAME` and `OPEX_GITHUB_TOKEN_SECRET_NAME`; the queue URLs in `OPEX_COLLECTOR_QUEUE_URL`, `OPEX_COLLECTOR_DLQ_URL` and `OPEX_AGGREGATOR_QUEUE_URL`); and a `live` alias, whose version CDK sets only at creation.
 - The SQS **collector queue** with a visibility timeout of 6 × the function timeout (30 minutes), a redrive policy to its own dead-letter queue with `maxReceiveCount` 4, and the dead-letter queue itself.
 - An SQS event source mapping from the collector queue to the collector's `live` alias with batch size 1, maximum concurrency 5 and `ReportBatchItemFailures`.
-- An EventBridge Scheduler job that invokes the collector's `live` alias daily at 02:00 UTC, with 2 retry attempts.
+- An EventBridge Scheduler job that invokes the collector's `live` alias daily at 02:00 UTC with the input `{"mode": "fan-out"}`, with 2 retry attempts.
 - The **aggregator queue** and its consumer are provisioned for `opex-aggregator-worker`; the collector only needs its URL and permission to send to it.
 - A Secrets Manager secret holding the GitHub token as plaintext (value set outside CDK), named in `OPEX_GITHUB_TOKEN_SECRET_NAME`. The environment's shared `opex/<env>/shared/mongodb` secret is used, not provisioned, by this repo.
 - IAM:
