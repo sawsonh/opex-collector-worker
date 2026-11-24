@@ -14,6 +14,7 @@ The **GitHub handler** is `GitHubIngestHandler`, the collection handler for `col
 - [ ] **GHI-COL-006**: When every day of the period has been pulled, the GitHub handler shall call `GitHubPullRequestRepository.replaceRange` once with the curated PRs, including when there are none.
 - [ ] **GHI-COL-007**: If pulling any day fails, then the GitHub handler shall not call `replaceRange`.
 - [ ] **GHI-COL-008**: The GitHub handler shall not read the tenant source configuration.
+- [ ] **GHI-COL-009**: When the GitHub handler returns a permanent failure, it shall give a detail naming the rule (`repository not found`, `renamed to another name`, or `hour <HH> on <date> over 1000 results`), never the repo name or other GitHub data.
 
 ## Hand-over
 
@@ -36,7 +37,7 @@ The **GitHub handler** is `GitHubIngestHandler`, the collection handler for `col
 - [ ] **GHI-RL-001**: When GitHub signals a rate limit (HTTP 403 or 429 with a primary or secondary rate-limit signal, or a GraphQL `RATE_LIMITED` error), the GitHub adapter shall retry with exponential backoff of 1 s, 2 s, 4 s and so on, using `Retry-After` when it's shorter than the remaining budget.
 - [ ] **GHI-RL-002**: The GitHub adapter shall spend at most 10 s waiting on rate limits per work item, and never sleep until a rate limit resets.
 - [ ] **GHI-RL-003**: If a rate limit persists once the 10 s budget is spent, or its reset is further away than the remaining budget, then the GitHub handler shall return a transient failure with `SOURCE_RATE_LIMITED`.
-- [ ] **GHI-RL-004**: If a response's `rateLimit.remaining` is below the cost of the next request, then the GitHub handler shall return a transient failure with `SOURCE_RATE_LIMITED` at once, without waiting.
+- [ ] **GHI-RL-004**: If a response's `rateLimit.remaining` is below the expected cost of the next request (the `rateLimit.cost` reported for the previous request of the same kind — repository lookup, day search or follow-up — or 1 before the first), then the GitHub handler shall return a transient failure with `SOURCE_RATE_LIMITED` at once, without waiting.
 
 ## Errors
 

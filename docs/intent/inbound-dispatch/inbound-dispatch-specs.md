@@ -44,4 +44,5 @@ The **dispatcher** is the host-neutral front door in `core/.../infrastructure/in
 ## Outcomes
 
 - [ ] **INB-OUT-001**: The dispatcher shall express failure and rejection categories as fixed enum values, never free text.
+- [ ] **INB-OUT-003**: `FailureCategory` shall hold exactly `UNEXPECTED`, `DATA_STORE_UNAVAILABLE`, `HANDOVER_FAILED`, `SOURCE_RATE_LIMITED`, `SOURCE_UNAVAILABLE` and `SOURCE_AUTH_FAILED`, and `RejectionCategory` exactly `ENVELOPE_UNPARSEABLE`, `INVALID_TENANT`, `WRONG_JOB_TYPE`, `UNKNOWN_COLLECTOR`, `INVALID_PERIOD`, `INVALID_PAYLOAD`, `CORRELATION_ID_CONFLICT`, `SOURCE_UNIT_NOT_FOUND`, `SOURCE_UNIT_MOVED` and `SEARCH_LIMIT_EXCEEDED`.
 - [ ] **INB-OUT-002**: The dispatcher's `Rejected` outcome shall carry its rejection category, its detail when one exists (a field or rule name, never a value), and the resolved correlation ID whenever one was resolved.

@@ -29,6 +29,9 @@ A **job execution** is the shared `job_executions` document for one work-item ch
 - [ ] **JOB-REC-009**: If the handler's `collect` or the hand-over fails permanently, then the recorder shall call `recordCollectionRejected` and return the permanent failure.
 - [ ] **JOB-REC-010**: If recording a failure or rejection itself fails, then the recorder shall log it and return the original result.
 - [ ] **JOB-REC-011**: The recorder shall take every timestamp from its injected UTC `Clock`.
+- [ ] **JOB-REC-012**: If `recordCollected` fails after the handler's `collect` succeeded, then the recorder shall call `recordCollectionFailed` and return a transient failure with `DATA_STORE_UNAVAILABLE`, without handing over.
+- [ ] **JOB-REC-013**: If publishing the chained aggregate work item throws `WorkItemPublishException`, then the recorder shall treat it as a transient failure with `HANDOVER_FAILED`.
+- [ ] **JOB-REC-014**: If the handler's `collect` or the hand-over throws any other exception, then the recorder shall catch it, call `recordCollectionFailed` and return a transient failure with `UNEXPECTED`.
 
 ## Port
 

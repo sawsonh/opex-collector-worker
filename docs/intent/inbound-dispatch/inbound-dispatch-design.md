@@ -124,10 +124,16 @@ A rejection carries:
 
 The host needs both to label the dead-lettered message, because a rejected message is no longer processed by `core`.
 
-The categories are fixed enums, never free text, so they can't carry tokens or personal data. Rejection categories:
+The categories are fixed enums, never free text, so they can't carry tokens or personal data. Every category any component produces is a value of one of the two enums, and a new collector adds its values there:
 
-- from mapping: `ENVELOPE_UNPARSEABLE`, `INVALID_TENANT`, `WRONG_JOB_TYPE`, `UNKNOWN_COLLECTOR`, `INVALID_PERIOD`, `INVALID_PAYLOAD`;
-- from a handler's permanent failures: categories each collector defines, such as `SOURCE_UNIT_NOT_FOUND`.
+| Enum | Values | From |
+|---|---|---|
+| `FailureCategory` | `UNEXPECTED` | Any unexpected exception |
+| | `DATA_STORE_UNAVAILABLE`, `HANDOVER_FAILED` | Job executions (`JOB`) and storing curated data |
+| | `SOURCE_RATE_LIMITED`, `SOURCE_UNAVAILABLE`, `SOURCE_AUTH_FAILED` | GitHub ingest (`GHI`) |
+| `RejectionCategory` | `ENVELOPE_UNPARSEABLE`, `INVALID_TENANT`, `WRONG_JOB_TYPE`, `UNKNOWN_COLLECTOR`, `INVALID_PERIOD`, `INVALID_PAYLOAD` | Mapping (`MSG`) |
+| | `CORRELATION_ID_CONFLICT` | Job executions (`JOB`) |
+| | `SOURCE_UNIT_NOT_FOUND`, `SOURCE_UNIT_MOVED`, `SEARCH_LIMIT_EXCEEDED` | GitHub ingest (`GHI`) |
 
 The host turns outcomes into actions, as the HLD describes. For *rejected*, the AWS host attaches the category, the detail and the correlation ID to the dead-letter message as message attributes (`AWS`).
 

@@ -93,7 +93,7 @@ A message sent to the dead-letter queue this way has no source queue recorded by
 
 Messages carry no message attributes and no delay: the envelope is the whole contract.
 
-- **`publish(item)`** (ingest's hand-over) calls `SendMessage`. Any SDK error is thrown as the neutral `WorkItemPublishException`, and ingest returns *failed* (`JOB`).
+- **`publish(item)`** (ingest's hand-over) calls `SendMessage`. Any SDK error is thrown as the neutral `WorkItemPublishException`, and ingest returns *failed* with `HANDOVER_FAILED` (`JOB`).
 - **`publishAll(items)`** (fan-out) groups the items by queue, keeping their order, and calls `SendMessageBatch` with up to 10 entries per call. Each entry's ID is its position in the batch. It returns the items that failed to send: the entries listed in a batch's `Failed` list, and every entry of a batch whose call threw. It never throws for a send failure, so one bad batch doesn't stop the rest.
 
 ## Health check

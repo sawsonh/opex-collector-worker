@@ -85,7 +85,7 @@ Any nested connection with more items than the first page is completed with foll
 
 **Backoff.** On a rate-limit response (HTTP 403 or 429 with a rate-limit signal, primary or secondary, or a GraphQL `RATE_LIMITED` error), the adapter retries with exponential backoff (1 s, 2 s, 4 s, …), honouring `Retry-After` when it's shorter than the remaining budget. Total waiting per work item is capped at 10 s. When the budget is spent, or a reset is further away than the budget allows, the work item fails transiently, and the queue brings it back after its retry delay. The adapter never sleeps until a reset.
 
-**Budget awareness.** Each response's `rateLimit { remaining, resetAt }` is read. If `remaining` is below the cost of the next request, the work item fails transiently at once, without spending the backoff.
+**Budget awareness.** Each response's `rateLimit { cost, remaining, resetAt }` is read. The expected cost of the next request is the `cost` GitHub reported for the previous request of the same kind (repository lookup, day search, follow-up), or 1 before the first. If `remaining` is below that expected cost, the work item fails transiently at once, without spending the backoff.
 
 | Condition | Result | Category |
 |---|---|---|
@@ -97,6 +97,8 @@ Any nested connection with more items than the first page is completed with foll
 | An hour with more than 1,000 merged PRs | *rejected* | `SEARCH_LIMIT_EXCEEDED` |
 | A response that doesn't match the expected shape | *failed* | `UNEXPECTED` |
 | The store is unavailable | *failed* | `DATA_STORE_UNAVAILABLE` |
+
+Every rejection carries a short detail naming the rule, never the repo name or any GitHub data: `repository not found`, `renamed to another name`, or `hour <HH> on <date> over 1000 results`.
 
 A bad token is a *failure*, not a rejection, so the work items retry and then reach the dead-letter queue, where they can be redriven once the token is fixed. Every log line about a GitHub call carries the operation and status, never the token, query text, or response body.
 
@@ -134,6 +136,8 @@ Titles, bodies, comment text, logins, emails and file names are never requested,
 | Canonical casing for the aggregate | Resolved from GitHub, also on a retry that skipped collection | Use the configured casing; store the casing in job executions | The aggregator requires the canonical casing. Resolving costs one small request and keeps the shared job execution document unchanged. |
 | No configuration check in ingest | Trust the work item | Read the tenant configuration per work item | Fan-out publishes only configured repos. An extra read per work item buys nothing for those, and a hand-published item is intended. |
 | Bad token | *failed* (`SOURCE_AUTH_FAILED`) | *rejected* | Nothing is wrong with the work item itself. After the token is fixed, the dead-lettered items can be redriven. |
+| A rename between collection and a retried hand-over | Accepted: the hand-over is rejected with `SOURCE_UNIT_MOVED`, and the range stays collected but unaggregated | Hand over with the configured casing on the skip path | It needs a rename inside the retry window of a failed hand-over. The dead-lettered message shows it. Handing over the configured casing would split one repo's metrics across casings in the aggregator. |
+| Expected request cost | The `cost` of the previous request of the same kind, or 1 | Estimate from the query shape; ignore cost | GitHub reports cost only after a request; the previous one of the same kind is a close, cheap estimate. |
 | Deleted authors kept | Null ID, `isBot` false | Drop the entry | The engagement happened, and dropping it would skew engagement metrics. |
 | Bot detection | GraphQL `__typename` `Bot` | A name list (`dependabot`, `[bot]` suffix) | GitHub's own typing is exact and needs no upkeep. |
 

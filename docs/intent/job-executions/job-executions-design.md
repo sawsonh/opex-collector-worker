@@ -77,11 +77,14 @@ Recording wraps every collector's collection handler. `RecordingCollectionHandle
    - **The document exists for a different chain:** that is, a different tenant, collector, source unit or period under the same correlation ID. The result is a permanent failure with `CORRELATION_ID_CONFLICT`, and the document is left unchanged.
 2. **Already collected.** If the document already has `collectedAt`, skip collection and go to step 4. This happens with a duplicate delivery, or a retry after the hand-over failed. The curated data for the range is already stored, so GitHub isn't called again.
 3. **Collect.** Run the handler: pull the data, curate it and store it, replacing the range. Then call `recordCollected(correlationId, now)`, which sets `collectedAt` (if not set) and `COLLECTED`.
+   - **`recordCollected` fails:** the result is a transient failure with `DATA_STORE_UNAVAILABLE`. The retry collects again, because `collectedAt` is still absent, and replacing the range makes that safe.
 4. **Hand over.** Ask the handler for the chained aggregate work item (`aggregateWorkItem`) and publish it. The handler builds it, because its payload is collector-specific.
    - The record is written before publishing, so the aggregator always finds the chain collected.
+   - **Publishing fails** (`WorkItemPublishException`): the result is a transient failure with `HANDOVER_FAILED`.
 5. **Failures.**
    - **Transient failure** in steps 3–4: call `recordCollectionFailed`. The status becomes `COLLECTION_FAILED` where the status rules allow, so it stays `COLLECTED` if the failure was in the hand-over.
    - **Permanent failure:** call `recordCollectionRejected` (`COLLECTION_REJECTED`, under the same rule).
+   - **An exception** escapes the handler's `collect` or the hand-over: the recorder catches it, treats it as a transient failure with `UNEXPECTED`, and records it as above. The job execution therefore never stays `COLLECTING` because of an exception.
    - **The failure write itself fails:** this is logged, and the original result is returned.
 
 Time comes from an injected `Clock` (UTC).
@@ -112,6 +115,8 @@ Each method is a single atomic write or read. Any failure to reach the store sur
 | Statuses only move forward through the chain | Forward-only | Status always mirrors the latest write | Collector and aggregator write the same document. A late collection delivery mustn't hide that aggregation happened. |
 | A retry of an already collected chain skips collection | Skip to the hand-over | Collect again on every retry | Saves GitHub calls against the shared PAT when only the hand-over failed. The curated data for the range is already stored. |
 | No attempt history or failure reasons in the document | Logs only, found by correlation ID | An attempts array with categorised reasons | Keeps the shared contract small. Logs carry every attempt with its correlation ID. |
+| The recorder catches every exception from collection and hand-over | Catch, record `COLLECTION_FAILED`, return `UNEXPECTED` | Let exceptions reach the dispatcher's catch-all | The dispatcher can't record anything, so the job execution would stay `COLLECTING` and look like a crash. |
+| A failed hand-over has its own category | `HANDOVER_FAILED` | `UNEXPECTED` | Dead-lettered hand-over failures, which only need a redrive, are told apart from bugs. |
 | Same correlation ID with a different identity is rejected | `CORRELATION_ID_CONFLICT` | Overwrite the identity; create a second document | A correlation ID names exactly one tenant × source × range, so a clash can only come from a hand-published mistake, and the existing record stays truthful. |
 
 ## Open Questions & Future Decisions
