@@ -268,6 +268,7 @@ This section describes the persistence adapter's MongoDB layout. Nothing above t
 
 | Collection | Writer | The collector | Identity |
 |---|---|---|---|
+| `tenants` | `opex-web-api` | Never reads it | tenant ID (`_id`) |
 | Tenant source configuration | `opex-web-api` | Fan-out reads it | n/a |
 | `raw_github_prs` (time-series) | Collector (ingest, GitHub) | Owns the document shape and writes it; the aggregator reads by tenant + repo + merge date range | tenant + repo + PR number |
 | `raw_sonarqube_projects` (time-series) | Collector (ingest, SonarQube, future) | Owns | tenant + project key |
@@ -278,7 +279,9 @@ This section describes the persistence adapter's MongoDB layout. Nothing above t
 
 A job execution document holds the correlation ID (as `_id`), tenant, collector, source unit, `periodStart`, `periodEnd`, `status`, `collectedAt` and `aggregatedAt`.
 
-Every document carries the tenant ID, and every query filters on it. A tenant ID is the MongoDB `ObjectId` of the tenant's record in the tenants collection that `opex-web-api` owns. It's stored as an `ObjectId`, never a string, and wherever it appears as text (messages, logs, `prKey`) it's written as 24 lowercase hexadecimal characters.
+Every document carries the tenant ID, and every query filters on it. A tenant ID is the MongoDB `ObjectId` of the tenant's document in `tenants`, the collection `opex-web-api` owns, where it's the `_id`. It's stored as an `ObjectId`, never a string, and wherever it appears as text (messages, logs, `prKey`) it's written as 24 lowercase hexadecimal characters.
+
+The collector doesn't read `tenants`. A tenant is collected when its source configuration lists source units, whatever its `type` (`DEMO`, `CUSTOMER` or `SANDBOX`); every type is collected the same way, and `tenants` has no active or suspended status.
 
 `raw_*` collections are **time-series collections**, created outside this repo before the first write. Each document is one finished item (a merged PR, a done ticket, a closed incident). Its time field is when it finished, and its meta field is the tenant and source unit. Time-series collections support neither upserts nor unique indexes, so each work item **replaces its range**: it deletes the tenant's items for its source unit and date range, then inserts the curated items. A redelivered or re-run work item leaves the same data. Job execution writes are conditional updates on the correlation ID, so statuses only move forward and `collectedAt` is set once.
 

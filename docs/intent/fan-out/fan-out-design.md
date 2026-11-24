@@ -84,6 +84,7 @@ The summary is the run's health signal. A run that published nothing because eve
 | Per-tenant isolation | Skip a failing tenant and continue | Abort the whole run | One tenant's bad data or a transient read error doesn't hold up every other tenant. |
 | A new correlation ID per published item | Random UUID per item | One per run; derived from tenant × source unit × range | Each chain is traced on its own. A derived ID would make a re-published range collide with the earlier chain's job execution and be rejected as a correlation ID conflict. |
 | Batched sends | `publishAll`, batches of up to 10 on SQS | One send per item | Fewer calls and a shorter run, with per-item failure reporting kept. |
+| Which tenants are collected | Every tenant with configured source units, read from the tenant source configuration only | Also read `tenants` and filter by `type` | Every tenant type is collected the same way, and `tenants` has no status to filter on. One read fewer, and no dependency on a second collection's shape. |
 | Duplicate configured repos | De-duplicated by source unit key | Publish each entry | Two entries for one repo would publish two work items for one range, which can store items twice. |
 
 ## Open Questions & Future Decisions
@@ -93,9 +94,7 @@ The summary is the run's health signal. A run that published nothing because eve
 2. ✅ A source unit failing for longer than the recovery window loses its oldest days, which need a hand-published work item.
 3. ✅ A permanently rejected range (for example a repo that no longer exists or has moved) has no `collectedAt`, so fan-out publishes it again daily and it's rejected again. This is accepted: the daily dead-letter message is the signal to fix the configuration, and it's bounded to one per source unit per day.
 4. ✅ The schedule runs daily at 02:00 UTC, set by `opex-infra-cdk`. Fan-out takes "today" from its clock at run time, so the hour only adds margin after midnight.
-
-### Deferred
-1. **Inactive tenants.** Whether the tenant configuration marks a tenant as inactive or suspended, and whether fan-out skips such tenants, depends on fields `opex-web-api` defines (see the persistence design's open question on `tenant_configurations`).
+5. ✅ Fan-out skips no tenant by status or type. `tenants` (owned by `opex-web-api`) has no active or suspended status, and its `type` (`DEMO`, `CUSTOMER`, `SANDBOX`) doesn't change collection, so fan-out never reads `tenants`. A tenant stops being collected only when its configured source units are removed.
 
 ## References
 

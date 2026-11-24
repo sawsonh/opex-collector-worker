@@ -77,7 +77,7 @@ Recording wraps every collector's collection handler. `RecordingCollectionHandle
    - **The document exists for a different chain:** that is, a different tenant, collector, source unit or period under the same correlation ID. The result is a permanent failure with `CORRELATION_ID_CONFLICT`, and the document is left unchanged.
 2. **Already collected.** If the document already has `collectedAt`, skip collection and go to step 4. This happens with a duplicate delivery, or a retry after the hand-over failed. The curated data for the range is already stored, so GitHub isn't called again.
 3. **Collect.** Run the handler: pull the data, curate it and store it, replacing the range. Then call `recordCollected(correlationId, now)`, which sets `collectedAt` (if not set) and `COLLECTED`.
-4. **Hand over.** Publish the chained aggregate work item.
+4. **Hand over.** Ask the handler for the chained aggregate work item (`aggregateWorkItem`) and publish it. The handler builds it, because its payload is collector-specific.
    - The record is written before publishing, so the aggregator always finds the chain collected.
 5. **Failures.**
    - **Transient failure** in steps 3–4: call `recordCollectionFailed`. The status becomes `COLLECTION_FAILED` where the status rules allow, so it stays `COLLECTED` if the failure was in the hand-over.
