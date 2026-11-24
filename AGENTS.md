@@ -49,7 +49,7 @@ Every message uses the same envelope, whatever queue carries it. Collector-speci
 
 ```json
 {
-  "tenantId": "0b741cf9-68eb-4c78-a7cc-6835c0b0bf74",
+  "tenantId": "6b0480d6e2f81b78584bc4d6",
   "correlationId": "5f1d2c7e-3a9b-4e8f-9c61-2b7d0e4a8f13",
   "collector": "github",
   "jobType": "ingest",
@@ -61,7 +61,7 @@ Every message uses the same envelope, whatever queue carries it. Collector-speci
 
 | Field | Meaning |
 |---|---|
-| `tenantId` | UUID of the tenant. Required on every message, and carried into every read, write and log line. |
+| `tenantId` | The tenant's `ObjectId` (the `_id` of its record in the tenants collection that `opex-web-api` owns), as 24 hexadecimal characters; held and logged in lowercase. Required on every message, and carried into every read, write and log line. Stored as an `ObjectId`. |
 | `correlationId` | Optional UUID identifying one work-item chain. Fan-out creates a new one for each ingest work item it publishes; ingest copies its value onto the chained aggregate. Retries and redeliveries keep it. If it's absent or not a UUID, the worker derives one from the message ID before doing anything else, so redeliveries get the same one. It's the job execution's key and logged on every work-item log line. Tracing only; never used to decide, lock or deduplicate work. |
 | `collector` | Enum. Which collector handles the message: `github` first, then `jira`, `sonarqube`, `pagerduty`, and so on. Unknown values reject the message straight to the dead-letter queue. |
 | `jobType` | Enum: `ingest` (consumed from the collector queue by this worker) or `aggregate` (consumed from the aggregator queue by `opex-aggregator-worker`; this worker only publishes it, chained after a successful ingest). A value other than `ingest` arriving on the collector queue rejects the message straight to the dead-letter queue. |
@@ -308,6 +308,7 @@ The app runs under one of three profiles, chosen by the `OPEX_PROFILE` environme
 - Collection ownership: this worker owns the `raw_*` document shapes; the `job_executions` document is shared and defined identically in both repos; the aggregator owns `daily_metrics`.
 - Shared shapes: envelope (each queue's consumer owns its contract), `raw_*` documents (owned here), job execution document (identical in both repos); each repo has its own copy with contract tests; additive changes only
 - Tenant source configuration: MongoDB Atlas, owned and written by `opex-web-api` (read-only here)
+- Tenant IDs: the tenant's `ObjectId`, owned by `opex-web-api`; 24 lowercase hex characters in messages, logs and `prKey`, stored as `ObjectId`
 - GitHub auth: one shared PAT stored as plaintext in the host's secret store (AWS Secrets Manager on AWS, named by `OPEX_GITHUB_TOKEN_SECRET_NAME`), read through `SecretProvider`. Tenants never see it.
 - Secrets: `SecretProvider` is a neutral interface in `core`, used only by composition roots
 - Raw data: `raw_*` are time-series collections, created outside this repo; one document per finished item, time field = when it finished, meta field = tenant + source unit
