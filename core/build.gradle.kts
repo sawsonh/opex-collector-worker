@@ -19,3 +19,8 @@ dependencies {
   testRuntimeOnly(libs.junit.launcher)
   testRuntimeOnly(libs.logback.classic)
 }
+
+tasks.withType<Test>().configureEach {
+  // The contract tests read the AsyncAPI document at the repo root.
+  systemProperty("opex.asyncapi", rootProject.file("asyncapi.yaml").absolutePath)
+}

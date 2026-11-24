@@ -1,0 +1,1 @@
+{"tenantId":"6b0480d6e2f81b78584bc4d6","correlationId":"5f1d2c7e-3a9b-4e8f-9c61-2b7d0e4a8f13","jobType":"aggregate","collector":"jira","payloadString":"{\"repoUrl\":\"https://github.com/acme/widgets\"}","periodStart":"2026-11-23","periodEnd":"2026-11-23"}
