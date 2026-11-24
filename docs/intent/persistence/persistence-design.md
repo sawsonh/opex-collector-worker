@@ -163,7 +163,7 @@ There's one document per tenant. Each document has:
 | `sonarqube` | A list of projects | Not yet (future collector) |
 | `dmaic` | A `source` naming another section (for example `jira`), plus that source's settings | No |
 
-`SourceConfigRepository` is read-only. It maps each document's sections for the registered collectors to the domain's list of `(tenant, collector, source unit)` entries, normalising GitHub repos to the source unit form. It ignores sections for collectors that aren't registered, and fields it doesn't know. An entry that can't be mapped is skipped with a `WARN` naming the tenant.
+`SourceConfigRepository` is read-only. It maps each document's sections for the registered collectors to the domain's list of `(tenant, collector, source unit, target)` entries, normalising GitHub repos to the source unit form and keeping the repo URL as configured as the target. It ignores sections for collectors that aren't registered, and fields it doesn't know. An entry that can't be mapped is skipped with a `WARN` naming the tenant.
 
 ## Errors
 

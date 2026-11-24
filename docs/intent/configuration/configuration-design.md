@@ -120,7 +120,7 @@ Because every deploy runs the health check before promotion, and the health chec
 - `CachingSecretProvider`: one read per secret name and form; failures aren't cached.
 - Secret suppliers: required keys and a non-blank token; memoised after success, not after failure; messages name keys or secrets, never values; `toString` hides values.
 - `CoreWiring`: building with a `SecretProvider` that fails on any call, and a publisher that fails on any call, succeeds (proving no I/O at build time); every value of the `collector` enum has a payload parser and a collection handler.
-- ArchUnit: only `wiring/` and the host wiring reference `SecretProvider`; nothing in `core` reads environment variables.
+- Containment of `SecretProvider` and environment variable reads is checked by the architecture rules (`ARC`).
 
 ## Decisions & Alternatives
 

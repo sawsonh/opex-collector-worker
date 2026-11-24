@@ -306,6 +306,7 @@ Each component below gets its own low-level design under `docs/intent/`, which o
 | Configuration and wiring | Profiles, `AppConfig`, `SecretProvider`, `CoreWiring` | `CFG` |
 | AWS Lambda host | `LambdaEntryPoint` and event recognition, SQS batch responses, retry delay and explicit dead-letter send, SnapStart restore handling, `SqsWorkItemPublisher` (queue by job type), `SqsWorkItemLease`, `AwsSecretsManagerSecretProvider`, `AwsWiring` | `AWS` |
 | Delivery pipeline | GitHub Actions workflows: build, test, code upload, version publish, smoke test, alias promotion | `CI` |
+| Architecture rules | Build-time checks of the layer, host-neutrality, storage-containment, naming and DTO rules (Gradle module boundaries and ArchUnit) | `ARC` |
 
 ### Delivery pipeline
 
