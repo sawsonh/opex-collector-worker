@@ -23,7 +23,7 @@ Job executions are mostly informational. They never lock, gate or control a runn
 
 ## Document contract
 
-Collection: `<env>_job_executions`. One document per correlation ID.
+Collection: `job_executions`, in the environment's database. One document per correlation ID.
 
 | Field | BSON type | Written by | Meaning |
 |---|---|---|---|
@@ -76,7 +76,7 @@ Recording wraps every collector's collection handler. `RecordingCollectionHandle
    - **The write fails:** the result is a transient failure, and nothing else is done.
    - **The document exists for a different chain:** that is, a different tenant, collector, source unit or period under the same correlation ID. The result is a permanent failure with `CORRELATION_ID_CONFLICT`, and the document is left unchanged.
 2. **Already collected.** If the document already has `collectedAt`, skip collection and go to step 4. This happens with a duplicate delivery, or a retry after the hand-over failed. The curated data for the range is already stored, so GitHub isn't called again.
-3. **Collect.** Run the handler: pull the data, curate it and upsert it. Then call `recordCollected(correlationId, now)`, which sets `collectedAt` (if not set) and `COLLECTED`.
+3. **Collect.** Run the handler: pull the data, curate it and store it, replacing the range. Then call `recordCollected(correlationId, now)`, which sets `collectedAt` (if not set) and `COLLECTED`.
 4. **Hand over.** Publish the chained aggregate work item.
    - The record is written before publishing, so the aggregator always finds the chain collected.
 5. **Failures.**
@@ -102,17 +102,6 @@ If the hand-over fails on every attempt, the message ends in the collector's dea
 
 Each method is a single atomic write or read. Any failure to reach the store surfaces as the neutral `DataStoreUnavailableException`, never as a driver type.
 
-## Store requirements
-
-This worker creates no indexes and sets no retention. Its queries need the following from the data store's owner:
-
-| Name | Keys | Options | Serves |
-|---|---|---|---|
-| `_id_` | `_id` | (default) | Writes by correlation ID; finding a chain |
-| `latest_collected` | `tenantId: 1, collector: 1, sourceUnit: 1, periodEnd: -1` | Partial: `collectedAt` exists | Fan-out's latest collected `periodEnd` per source unit |
-
-**Retention.** Any retention policy must keep a document for longer than the recovery window (7 days), measured from its `periodEnd`. Otherwise fan-out loses the latest collected record for a source unit and re-collects the whole window.
-
 ## Decisions & Alternatives
 
 | Decision | Chosen | Alternatives Considered | Rationale |
@@ -124,14 +113,12 @@ This worker creates no indexes and sets no retention. Its queries need the follo
 | A retry of an already collected chain skips collection | Skip to the hand-over | Collect again on every retry | Saves GitHub calls against the shared PAT when only the hand-over failed. The curated data for the range is already stored. |
 | No attempt history or failure reasons in the document | Logs only, found by correlation ID | An attempts array with categorised reasons | Keeps the shared contract small. Logs carry every attempt with its correlation ID. |
 | Same correlation ID with a different identity is rejected | `CORRELATION_ID_CONFLICT` | Overwrite the identity; create a second document | A correlation ID names exactly one tenant × source × range, so a clash can only come from a hand-published mistake, and the existing record stays truthful. |
-| Indexes and retention | Managed by the data store's owner; this design states what queries need | Declared and created by each worker | Collection, index and retention management belongs to the data store's owner. |
 
 ## Open Questions & Future Decisions
 
 ### Resolved
 1. ✅ The source unit form is lowercase `owner/repo` for GitHub. `opex-aggregator-worker` must derive it identically.
-2. ✅ Indexes and retention belong to the data store's owner. Retention must exceed the recovery window.
-3. ✅ Additive changes: either repo can add an optional field first, and the other ignores fields it doesn't know.
+2. ✅ Additive changes: either repo can add an optional field first, and the other ignores fields it doesn't know.
 
 ## References
 

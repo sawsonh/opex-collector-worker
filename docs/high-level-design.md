@@ -16,7 +16,7 @@ Operational excellence data flows through two workers, each with its own repo, f
 This repo is the collector. It packages one AWS Lambda function that runs a daily fan-out and one kind of job, **ingest**:
 
 - **Fan-out:** a daily schedule reads every tenant's source configuration (owned and written by `opex-web-api`, read-only here) and the collector's own ingest job executions. It then publishes one **ingest** work item per *tenant × source unit* that still needs collecting to the collector queue, and nothing else. Each covers an inclusive UTC date range and gets its own new **correlation ID**. A source unit is one repo for GitHub.
-- **Ingest:** for one work item, pull from the source everything in its date range (for GitHub, the PRs merged in that UTC range, with their reviews, comments, commits and size), curate it, and upsert it. When it succeeds, ingest publishes a **chained aggregate** work item for the same tenant, source unit, date range and correlation ID to the aggregator queue.
+- **Ingest:** for one work item, pull from the source everything in its date range (for GitHub, the PRs merged in that UTC range, with their reviews, comments, commits and size), curate it, and store it, replacing whatever was stored for that range. When it succeeds, ingest publishes a **chained aggregate** work item for the same tenant, source unit, date range and correlation ID to the aggregator queue.
 
 An aggregate work item therefore exists only as the last step of a successful ingest, for exactly the tenant, source unit, date range and correlation ID that ingest collected. The collector never computes metrics: `opex-aggregator-worker` consumes the aggregator queue, computes daily metrics and publishes nothing.
 
@@ -27,6 +27,8 @@ Each worker has its own scaling limit: up to 5 ingest work items and up to 5 agg
 The collector is a **Lambda function outside any VPC**. Lambda's own network gives it outbound internet access, so it reaches GitHub and future sources, the AWS APIs it calls (SQS, Secrets Manager), and **MongoDB Atlas** directly with the MongoDB Java driver over TLS. Only AWS services and the deploy pipeline invoke it.
 
 Lambda outside a VPC has no fixed outbound IP address, so the Atlas project's IP access list allows all addresses (`0.0.0.0/0`). Access is protected by TLS and by the environment's database user. The environment's Atlas access is a single key-value secret per environment, `opex/<env>/shared/mongodb` (`<env>` is `local`, `qa` or `prod`), shared by every opex service that uses Atlas. It holds `mongodb-uri` (the connection string), `mongodb-user` and `mongodb-pass` (the database user's credentials).
+
+Environments are isolated by **database**: one Atlas cluster holds one database per environment, `opex_local`, `opex_qa` and `opex_prod`, each holding the same collection names. The profile's configuration names its database, and the collector uses only that database.
 
 ### One function, three triggers
 
@@ -54,7 +56,7 @@ Every work-item chain carries a **correlation ID** (`correlationId`, a UUID), so
 
 A message whose envelope can't be parsed has no readable correlation ID, so it's logged with its message ID only.
 
-The correlation ID is for tracing only. Nothing uses it to decide, lock or deduplicate work: idempotency comes from natural-key upserts, and fan-out decides from collected periods.
+The correlation ID is for tracing only. Nothing uses it to decide, lock or deduplicate work: idempotency comes from replacing each range, and fan-out decides from collected periods.
 
 ### Job executions and recovery
 
@@ -75,7 +77,7 @@ Because a whole range succeeds or fails together, a failed run is simply folded 
 
 Fan-out never publishes aggregate work and ignores `aggregatedAt`. A chained aggregate that fails all its attempts ends in the aggregator's dead-letter queue, and recovering it (for example by redriving that queue) belongs to the aggregator. The job execution shows it as collected with no `aggregatedAt`.
 
-A range whose message is still waiting in a queue, or still running, when fan-out runs may be published again. That's harmless because processing is idempotent, and it's rare because a backlog normally clears well within a day.
+A range whose message is still waiting in a queue, or still running, when fan-out runs may be published again. Processing is idempotent, so that's harmless unless the two copies run at the same moment (see **Risks**). It's rare because a backlog normally clears well within a day.
 
 ### Concurrency, retries and dead-lettering
 
@@ -106,13 +108,11 @@ Core interfaces are named for the **role** they play (`SecretProvider`, `WorkIte
 
 ### Storage-neutral business logic
 
-The domain and the use cases don't know the data lives in MongoDB. They depend on repository ports named for what they store (`SourceConfigRepository`, `GitHubPullRequestRepository`, `JobExecutionRepository`) and deal only in domain types. A port may name its business data source (GitHub, Jira) when the data it holds is that source's, but never the storage technology. Collections, documents, filters, upserts and indexes exist only inside the **persistence adapter**, which implements the ports with the MongoDB Java driver.
+The domain and the use cases don't know the data lives in MongoDB. They depend on repository ports named for what they store (`SourceConfigRepository`, `GitHubPullRequestRepository`, `JobExecutionRepository`) and deal only in domain types. A port may name its business data source (GitHub, Jira) when the data it holds is that source's, but never the storage technology. Collections, documents, filters and write mechanics exist only inside the **persistence adapter**, which implements the ports with the MongoDB Java driver.
 
 The ports are the swap point. Reaching MongoDB another way (for example through a System API) or using another store means a new set of repositories implementing the same ports, chosen in the wiring. Ports, use cases and domain don't change.
 
 The health check reaches the store through a neutral `DataStoreHealth` interface, so it doesn't know the store either.
-
-The collector never creates collections or indexes and sets no retention policy. The data store's owner manages them outside this repo, and the collector states the indexes and retention its queries need (see **Requirements on the data store's owner**).
 
 ### Shared shapes across repos
 
@@ -122,7 +122,7 @@ The two workers share three shapes: the work-item envelope, the curated raw docu
 |---|---|---|
 | Ingest work-item envelope (the collector queue's channel) | This repo's `asyncapi.yaml` | Consumer, and the fan-out publishes to it |
 | Aggregate work-item envelope (the aggregator queue's channel) | `opex-aggregator-worker`'s `asyncapi.yaml` | Producer (chained after a successful ingest); this repo's `asyncapi.yaml` carries a copy |
-| Curated raw documents (`raw_github_prs`, future `raw_*`) | This repo | Writer; defines the document shape and the indexes reads rely on, including the one the aggregator reads by |
+| Curated raw documents (`raw_github_prs`, future `raw_*`) | This repo | Writer; defines the document shape |
 | Job execution document | Defined identically in both repos | Creates it and records collection; reads collected periods for recovery |
 
 Changes to any shared shape are additive only (new optional fields), so either worker can deploy first.
@@ -229,7 +229,7 @@ flowchart LR
   AW --> CWR
 ```
 
-Layer dependencies point inward: host module → core bootstrap → infrastructure → application → domain. `core` has no compile-time dependency on any cloud SDK or host library, and Gradle module boundaries enforce that. ArchUnit enforces the layer rules inside `core`, and also keeps MongoDB inside the persistence adapter: nothing outside it may reference MongoDB driver or BSON types. The MongoDB Java driver isn't a cloud SDK (it talks to a host name), so the persistence adapter lives in `core`.
+Layer dependencies point inward: host module → core wiring → infrastructure → application → domain. `core` has no compile-time dependency on any cloud SDK or host library, and Gradle module boundaries enforce that. ArchUnit enforces the layer rules inside `core`, and also keeps MongoDB inside the persistence adapter: nothing outside it may reference MongoDB driver or BSON types. The MongoDB Java driver isn't a cloud SDK (it talks to a host name), so the persistence adapter lives in `core`.
 
 The inbound dispatcher exposes three host-neutral operations:
 
@@ -255,7 +255,7 @@ sequenceDiagram
   W->>W: resolve correlationId (envelope or new)
   W->>DB: job execution COLLECTING (by correlationId)
   W->>GH: PRs merged in range + details (backoff ≤ ~10 s)
-  W->>DB: bulk upsert curated PRs
+  W->>DB: replace curated PRs for the range (delete, then insert)
   W->>DB: collectedAt + COLLECTED
   W->>AQ: publish chained aggregate (same tenant, repo, date range, correlationId)
 ```
@@ -264,23 +264,23 @@ From the aggregator queue onwards, `opex-aggregator-worker` takes over.
 
 ### Stored data
 
-This section describes the persistence adapter's MongoDB layout. Nothing above the adapter sees it. All collections live in MongoDB Atlas and are prefixed with the environment (`local_`, `qa_`, `prod_`), for example `qa_raw_github_prs`. The prefix is applied in one place. The collector writes only `raw_*` collections, named `raw_<vendor>_<vendor events>`, and its own `ingest` records in `job_executions`.
+This section describes the persistence adapter's MongoDB layout. Nothing above the adapter sees it. All collections live in the profile's database in MongoDB Atlas (`opex_local`, `opex_qa` or `opex_prod`), under the same names in every environment, for example `raw_github_prs` in `opex_qa`. The MongoDB client is bound to that database in one place. The collector writes only `raw_*` collections, named `raw_<vendor>_<vendor events>`, and its own `ingest` records in `job_executions`.
 
-| Collection | Writer | The collector | Natural key (upsert) |
+| Collection | Writer | The collector | Identity |
 |---|---|---|---|
 | Tenant source configuration | `opex-web-api` | Fan-out reads it | n/a |
-| `<env>_raw_github_prs` | Collector (ingest, GitHub) | Owns the document shape and writes it; the aggregator reads by tenant + repo + merge date range | tenant + repo + PR number |
-| `<env>_raw_sonarqube_projects` | Collector (ingest, SonarQube, future) | Owns | tenant + project key |
-| `<env>_raw_pagerduty_incidents` | Collector (ingest, PagerDuty, future) | Owns | tenant + incident ID |
-| `<env>_raw_jira_tickets` | Collector (ingest, Jira, future) | Owns | tenant + ticket key |
-| `<env>_job_executions` (shared) | Collector (creates; collection fields), aggregator (aggregation fields) | Creates and records collection; fan-out reads collected periods | correlation ID |
-| `<env>_daily_metrics` (time-series) | Aggregator | Never touches it | tenant + source unit + metric + date |
+| `raw_github_prs` (time-series) | Collector (ingest, GitHub) | Owns the document shape and writes it; the aggregator reads by tenant + repo + merge date range | tenant + repo + PR number |
+| `raw_sonarqube_projects` (time-series) | Collector (ingest, SonarQube, future) | Owns | tenant + project key |
+| `raw_pagerduty_incidents` (time-series) | Collector (ingest, PagerDuty, future) | Owns | tenant + incident ID |
+| `raw_jira_tickets` (time-series) | Collector (ingest, Jira, future) | Owns | tenant + ticket key |
+| `job_executions` (shared) | Collector (creates; collection fields), aggregator (aggregation fields) | Creates and records collection; fan-out reads collected periods | correlation ID |
+| `daily_metrics` (time-series) | Aggregator | Never touches it | tenant + source unit + metric + date |
 
 A job execution document holds the correlation ID (as `_id`), tenant, collector, source unit, `periodStart`, `periodEnd`, `status`, `collectedAt` and `aggregatedAt`.
 
-Every document carries the tenant ID, and every index the collector relies on starts with it. Writes to `raw_*` are **bulk upserts**: each item filters on the natural key and sets the curated fields, so redelivered or re-run work items leave the data unchanged. Job execution writes are conditional updates on the correlation ID, so statuses only move forward and `collectedAt` is set once.
+Every document carries the tenant ID, and every query filters on it.
 
-The collector creates no collections or indexes; MongoDB creates a collection on its first write. The indexes its queries need, and the retention job executions need, are listed under **Requirements on the data store's owner**.
+`raw_*` collections are **time-series collections**, created outside this repo before the first write. Each document is one finished item (a merged PR, a done ticket, a closed incident). Its time field is when it finished, and its meta field is the tenant and source unit. Time-series collections support neither upserts nor unique indexes, so each work item **replaces its range**: it deletes the tenant's items for its source unit and date range, then inserts the curated items. A redelivered or re-run work item leaves the same data. Job execution writes are conditional updates on the correlation ID, so statuses only move forward and `collectedAt` is set once.
 
 The collector's statuses are `COLLECTING`, `COLLECTION_FAILED` (transient, will be retried), `COLLECTION_REJECTED` (can never succeed, sent to the dead-letter queue) and `COLLECTED`; the aggregator's follow. A document left `COLLECTING` means the invocation crashed or timed out, and the queue's redelivery updates the same document. Attempt history and failure reasons live in the logs, found by correlation ID.
 
@@ -299,7 +299,7 @@ Each component below gets its own low-level design under `docs/intent/`, which o
 | Fan-out | Selecting ingest work items from source configs and ingest executions, recovery window, a correlation ID per work item, publishing to the collector queue | `FAN` |
 | Job executions | Per-chain record keyed by correlation ID: collection status and `collectedAt` written here, aggregation fields by the aggregator; document defined identically in both repos | `JOB` |
 | GitHub ingest | Ingest use case for GitHub, GitHub adapter (search, details, pagination, rate-limit backoff), curation, publishing the chained aggregate with the same correlation ID | `GHI` |
-| Persistence | MongoDB repositories implementing the storage ports with the Java driver, document mappers, collection naming, the curated document shapes and the indexes reads rely on, upsert strategy, `DataStoreHealth`, connection handling under SnapStart | `PER` |
+| Persistence | MongoDB repositories implementing the storage ports with the Java driver, document mappers, collection names, the curated document shapes, write strategy, `DataStoreHealth`, connection handling under SnapStart | `PER` |
 | Configuration and wiring | Profiles, `AppConfig`, `SecretProvider`, `CoreWiring` | `CFG` |
 | AWS Lambda host | `LambdaEntryPoint` and event recognition, SQS batch responses, retry delay and explicit dead-letter send, SnapStart restore handling, `SqsWorkItemPublisher` (queue by job type), `SqsWorkItemLease`, `AwsSecretsManagerSecretProvider`, `AwsWiring` | `AWS` |
 | Delivery pipeline | GitHub Actions workflows: build, test, code upload, version publish, smoke test, alias promotion | `CI` |
@@ -343,7 +343,7 @@ Indicative us-east-1 list prices, for this worker alone.
 | Secrets Manager: the GitHub token ($0.40), and the shared `opex/<env>/shared/mongodb` ($0.40, paid once for every opex service) | ~$0.80 |
 | **Total** | **≈ $0.80** |
 
-The Atlas clusters are provisioned and paid for outside this repo.
+The Atlas cluster is provisioned and paid for outside this repo.
 
 ## Key Design Decisions
 
@@ -356,6 +356,7 @@ The Atlas clusters are provisioned and paid for outside this repo.
 | A missing correlation ID is derived from the message ID, not rejected | Reject messages without one; a random UUID per delivery | Keeps `correlationId` optional in the contract, so hand-published messages still process. Deriving it from the message ID keeps every redelivery on the same job execution. |
 | Correlation ID, tenant ID and message ID are set in the logging context by the inbound dispatcher | Pass them as parameters to every use case and adapter that logs | Every log line carries them without business code knowing about logging fields. |
 | One MongoDB secret (`opex/<env>/shared/mongodb`: URI, user, password) and database user per environment, shared by every opex service | A secret and least-privilege user per service | Lowest cost and one credential to rotate per environment. The shared user can write collections this worker never writes, which is accepted. |
+| One database per environment (`opex_local`, `opex_qa`, `opex_prod`) on one cluster, with the same collection names in each | One shared database with environment-prefixed collection names; a cluster per environment | The database is the isolation boundary: a database user's privileges can be scoped to one environment, and a collection has the same name everywhere, so code and queries never build names per environment. One cluster keeps everything on the free tier. |
 | Each repo writes its own copy of the shared shapes, guarded by contract tests | A shared library published to a package registry | Either worker can change and deploy without releasing the other. Duplication across the repo boundary is cheap and intentional. |
 | The consumer's `asyncapi.yaml` owns each queue's message; the producer carries a copy | The producer owns it; a separate shared contract repo | The consumer is the one that breaks if the shape is wrong. A copy checked by contract tests keeps each repo standalone without a third repo to version. |
 | `WorkItemPublisher` routes by job type to a queue chosen in host configuration | A publisher port per queue | Use cases publish work items without knowing where each job type is consumed; moving a job type to another queue is a host configuration change. |
@@ -377,10 +378,10 @@ The Atlas clusters are provisioned and paid for outside this repo.
 | `collectedAt` is set once and statuses only move forward | Status always mirrors the latest write | Duplicate or late deliveries can fail after a success, and both workers write the same document. A set-once `collectedAt` keeps the one signal fan-out relies on trustworthy. |
 | Rate limits: exponential backoff capped at about 10 seconds, then fail the work item for redelivery | Fail immediately; sleep until the limit resets | Short backoff absorbs transient limits cheaply. Long waits would tie up one of the 5 concurrent slots and run up against the function timeout. |
 | Work items that can never succeed, including any `jobType` other than `ingest`, are sent straight to the dead-letter queue | Let them use up their retries | Retrying a malformed, unroutable, misrouted or permanently failing message can't succeed. It only delays the signal and uses up concurrency. |
-| The collector never creates collections or indexes and sets no retention; it states what its queries need | A bootstrap invocation on every deploy that declares and creates them | Collection, index and retention management belongs to the data store's owner, not to the services that use it. |
 | Multi-module Gradle: `core` plus one module per cloud host | Single module with package separation enforced by ArchUnit; a portable application framework | Module boundaries make vendor leakage a compile error rather than a test failure, and each host artifact ships only its own cloud SDK. A framework would conflict with hand-wired DI and trade one lock-in for another. |
 | `SecretProvider` is a neutral interface in `core`, used only by composition roots | Application-layer port | Use cases never need secrets. Credentials are resolved at wiring time and passed into adapter constructors, so the interface belongs with wiring, not with use cases. |
-| Idempotency comes from natural-key upserts | A separate idempotency store (for example a DynamoDB table) | Upserts already make reprocessing safe, and a separate store adds infrastructure and a second source of truth. |
+| `raw_*` are time-series collections of finished items, with tenant and source unit as metadata | Ordinary collections with natural-key upserts | Only finished items are collected, so each is an event at a point in time, read by tenant, source unit and time range. Time-series storage is built for that. |
+| Idempotency comes from replacing each work item's range (delete, then insert) | Natural-key upserts (time-series collections support neither upserts nor unique indexes); a separate idempotency store (for example a DynamoDB table) | Replacing the range makes reprocessing safe without a unique index. A separate store adds infrastructure and a second source of truth. |
 | AsyncAPI channels are transport-neutral, with SQS described as the AWS binding | SQS-specific contract | The envelope format doesn't depend on the transport. Keeping the transport in a binding lets another host add its own binding without a breaking contract change. |
 | GitHub Actions for CI/CD, defined in this repo, authenticating to AWS with GitHub OIDC | AWS CodeBuild/CodeDeploy defined in the infra repo; long-lived access keys in GitHub secrets | The pipeline lives next to the code it builds and costs nothing at this scale. OIDC gives each run short-lived credentials limited to this repo and environment, with nothing to rotate. |
 | PRs deploy to a shared QA environment | Per-PR ephemeral environments | Lowest cost. Overlapping PRs can overwrite each other's QA deployment, which is accepted. |
@@ -399,7 +400,7 @@ The Atlas clusters are provisioned and paid for outside this repo.
   - The collector's function role can receive, delete and change visibility on the collector queue; send to the collector queue, its dead-letter queue and the aggregator queue; read the GitHub token secret and `opex/<env>/shared/mongodb`; and write its logs.
   - The GitHub Actions OIDC provider, and a role per environment that only this repo's matching GitHub Environment can assume. It can update the collector function's code, publish versions, invoke the function, and update its `live` alias.
 - GitHub Environment variables (`qa`, `prod`) for the role ARN, region and function name.
-- Outside CDK: the environment's shared Atlas database user, which needs at least read on the tenant configuration collection and read/write on `raw_*` and `job_executions`, and the Atlas project's IP access list allowing `0.0.0.0/0`.
+- Outside CDK: the environment's shared Atlas database user, which needs, in the environment's database, at least read on the tenant configuration collection and read/write on `raw_*` and `job_executions`, and the Atlas project's IP access list allowing `0.0.0.0/0`.
 
 ## Requirements on `opex-aggregator-worker`
 
@@ -408,14 +409,6 @@ The Atlas clusters are provisioned and paid for outside this repo.
 - Record every aggregate work item in the shared `job_executions` with job type `aggregate` and the work item's tenant, collector, source unit and period, so a correlation ID finds both halves of a chain.
 - Define the job execution document identically to this repo.
 - Read `raw_*` collections only, through the documented raw document shape.
-
-## Requirements on the data store's owner
-
-Whoever manages the Atlas collections (outside this repo) provides, in each environment:
-
-- On `<env>_raw_github_prs`: a unique index `natural_key` on `tenantId, repo, number` (it also prevents duplicate PRs under concurrent deliveries) and `merged_date_range` on `tenantId, repo, mergedDate` (the aggregator's reads).
-- On `<env>_job_executions`: `latest_collected` on `tenantId, collector, sourceUnit, periodEnd (descending)`, partial on `collectedAt` existing (fan-out). The default `_id` index finds a chain by correlation ID.
-- Job execution retention longer than the recovery window (7 days), measured from `periodEnd`. Shorter retention makes fan-out re-ingest whole windows.
 
 ## Success Metrics
 
@@ -433,6 +426,7 @@ Whoever manages the Atlas collections (outside this repo) provides, in each envi
 - **Atlas open to all IPs, with one shared user.** Security rests on TLS and the database user's credentials. A leaked connection string is usable from anywhere, with every service's privileges, until it's rotated.
 - **Atlas connection limits.** Each warm Lambda environment keeps its own connection pool. With up to 5 collector and 5 aggregator work-item invocations plus fan-out, small pools stay far below the free and shared tier limits.
 - **Cross-repo shape drift.** The envelope, raw documents and job execution document are written separately in each repo. Contract tests in each repo check against the owner's definition, but a change in one repo still needs a matching change in the other. Nothing at runtime catches document-field drift.
+- **Duplicate items under concurrent runs.** Nothing enforces uniqueness in `raw_*`. Two runs of the same tenant × source unit × range at the same moment (a hand-published re-run, or fan-out republishing a range still queued) can store an item twice. It's rare and accepted. Each item carries a key (for GitHub, `prKey`) that consumers can deduplicate on.
 - **Failed aggregates aren't recovered by fan-out.** A chained aggregate that exhausts its retries waits in the aggregator's dead-letter queue until it's redriven or its range is re-run. The aggregator's dead-letter queue is the signal to watch.
 - **SnapStart and connections.** Connections or secrets created during initialisation would be frozen into the snapshot. The persistence design has to create the MongoDB client lazily after restore.
 - **Lambda recursive loop detection.** Lambda stops functions that keep triggering each other through SQS. The chain is fan-out → ingest → aggregate, and the aggregator publishes nothing, so it stays well under the detection threshold. No new chaining should be added without checking it.

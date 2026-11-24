@@ -24,7 +24,7 @@ opex-collector-worker ingests data from external engineering tools and stores it
 - **Multi-tenant:** every job and every stored record belongs to one tenant.
 - **Demo project, lowest cost.** It runs only while there's work and targets about a dollar a month (no VPC, no NAT gateway, no provisioned concurrency). Don't add paid infrastructure without asking.
 - **Configuration is owned elsewhere.** Tenants configure their external sources, for example which GitHub repos to track, through **`opex-web-api`** (a separate service, outside this repo). It writes those configurations to a **MongoDB Atlas** collection. This worker reads that collection and never writes it.
-- **Stored data,** all in MongoDB Atlas: curated raw source data (`raw_*`, owned here) and **job executions** (one status record per work item, used for status reporting and recovery; one collection shared with the aggregator, its document defined identically in both repos, with each worker writing its own job type's records). This worker never creates collections or indexes and sets no retention: that's the data store owner's business. The aggregator's daily metrics are not touched here.
+- **Stored data,** all in MongoDB Atlas: curated raw source data (`raw_*`, owned here) and **job executions** (one status record per work item, used for status reporting and recovery; one collection shared with the aggregator, its document defined identically in both repos, with each worker writing its own job type's records). The aggregator's daily metrics are not touched here.
 - **Business logic doesn't know it's MongoDB.** Domain and use cases depend on storage-neutral repository ports. MongoDB exists only in the persistence adapter, which connects to Atlas directly with the MongoDB Java driver. Swapping the store, or how it's reached, means a new adapter implementing the same ports.
 - **Who reads the stored data** (other than the aggregator, through the stored-data contract) is out of scope for this repo.
 - **Cloud-host neutral.** The worker runs on AWS Lambda today. All business logic lives in a host-neutral `core` module, so moving to another host means adding a host module, not changing `core`.
@@ -106,7 +106,7 @@ Neither the entry point nor the dispatcher holds business logic. See **Architect
 The code follows Clean Architecture with Domain-Driven Design, SOLID and DRY. Host-neutral code lives in the `core` module, and cloud-specific code lives in one module per host. **Dependencies point inward only**:
 
 ```
-aws (host)  ──▶  core bootstrap  ──▶  infrastructure  ──▶  application  ──▶  domain
+aws (host)  ──▶  core wiring     ──▶  infrastructure  ──▶  application  ──▶  domain
 (entry point,    (CoreWiring,         (neutral adapters,   (use cases,       (business model,
  cloud adapters,  AppConfig)           inbound dispatcher)  ports)            pure logic)
  AwsWiring)
@@ -117,7 +117,7 @@ aws (host)  ──▶  core bootstrap  ──▶  infrastructure  ──▶  app
 | **domain** (`core`) | Entities, value objects and domain services: `TenantId`, `Period`, `PullRequest`. Pure Java, no I/O. | Nothing (JDK only) |
 | **application** (`core`) | Use cases (`FanOutUseCase`, `IngestUseCase`), `JobExecutionRecorder`, and **ports**: the interfaces the use cases need, such as `SourceConfigRepository`, `GitHubPullRequestSource`, `GitHubPullRequestRepository`, `JobExecutionRepository`, `WorkItemPublisher`. | domain |
 | **infrastructure** (`core`) | Host-neutral **adapters**: GitHub API client, the persistence adapter (MongoDB repositories, `DataStoreHealth`), the envelope DTOs and mappers, the inbound dispatcher (including correlation ID resolution and the logging context), the `WorkItemLease` interface, and the `SecretProvider` interface with its caching decorator. Each adapter has its own DTOs and mappers. | application, domain |
-| **bootstrap** (`core`) | `AppConfig` (profile resolution) and `CoreWiring`, which builds every neutral adapter and use case from plain config values, a `SecretProvider` and a `WorkItemPublisher`. | everything in `core` |
+| **wiring** (`core`) | `AppConfig` (profile resolution) and `CoreWiring`, which builds every neutral adapter and use case from plain config values, a `SecretProvider` and a `WorkItemPublisher`. | everything in `core` |
 | **host module** (`aws`) | The Lambda entry point and event recognition, SQS batch responses, cloud adapters that implement core interfaces (`SqsWorkItemPublisher`, which picks the collector or aggregator queue by job type; `SqsWorkItemLease`; `AwsSecretsManagerSecretProvider`), SnapStart restore handling, and the host composition root (`AwsWiring`), which builds cloud SDK clients and calls `CoreWiring`. | `core`, that cloud's SDKs |
 
 ### Layout
@@ -141,9 +141,9 @@ core/
       persistence/  # The only place that knows the data is in MongoDB
         DataStoreHealth.java  # Neutral: check health (used by the health check)
         mongodb/      # Repositories implementing the storage ports (Java driver), document/ (DTOs), mapper/,
-                      # collection naming, lazily created MongoClient (no collection or index creation)
+                      # collection names, lazily created MongoClient
       secrets/      # SecretProvider interface + caching decorator (no vendor SDK)
-    bootstrap/
+    wiring/
       AppConfig.java          # Typed config for the active profile (LOCAL/QA/PROD)
       CoreWiring.java         # Builds neutral adapters and use cases
   src/main/resources/config/  # application-local.yaml, application-qa.yaml, application-prod.yaml
@@ -163,7 +163,7 @@ aws/
   deploy-aws-lambda.yml       # Reusable: code upload, version publish, smoke test, alias promotion
 ```
 
-Adding Jira later means a new `core/.../infrastructure/jira/` adapter, possibly a new port in `application/port/out/`, its `raw_jira_tickets` collection and indexes, and a line in `CoreWiring`. Domain and use case code shouldn't need to change, except to add genuinely new business concepts. The matching metrics are a change in `opex-aggregator-worker`.
+Adding Jira later means a new `core/.../infrastructure/jira/` adapter, possibly a new port in `application/port/out/`, its `raw_jira_tickets` document shape, and a line in `CoreWiring`. Domain and use case code shouldn't need to change, except to add genuinely new business concepts. The matching metrics are a change in `opex-aggregator-worker`.
 
 Replacing MongoDB, or reaching it another way (for example through a System API), means a new set of repositories implementing the same ports, chosen in `CoreWiring`. Ports, use cases and domain don't change.
 
@@ -173,7 +173,7 @@ Adding another host later means a new module with its own entry point, queue tri
 
 - **Dependency rule.** `domain` imports nothing from the other layers and no framework classes (no cloud SDK, MongoDB, Jackson or host types). `application` imports only `domain`. ArchUnit tests enforce this, and a failing ArchUnit test is a real failure.
 - **Core is host-neutral.** `core` has no dependency on any cloud SDK or host library (`software.amazon..`, `com.amazonaws..`, `com.azure..`, `com.microsoft.azure..`). Gradle module boundaries make this a compile error, and ArchUnit checks it as well. The MongoDB Java driver is not a cloud SDK and belongs in `core`, inside the persistence adapter.
-- **Storage stays in the persistence adapter.** Nothing outside `infrastructure/persistence/` (except `CoreWiring`) references MongoDB driver or BSON types, or knows about collections, documents, filters or indexes. Repository ports take and return domain types only, and their names and methods describe what's stored, not how (`latestSucceededPeriodEnds(...)`, not `find(filter)`). ArchUnit enforces this.
+- **Storage stays in the persistence adapter.** Nothing outside `infrastructure/persistence/` (except `CoreWiring`) references MongoDB driver or BSON types, or knows about collections, documents or filters. Repository ports take and return domain types only, and their names and methods describe what's stored, not how (`latestSucceededPeriodEnds(...)`, not `find(filter)`). ArchUnit enforces this.
 - **Name interfaces for their role, not a vendor.** Interfaces, ports and the packages that hold them in `core` describe what they do (`SecretProvider`, `WorkItemPublisher`, `WorkItemLease`, `JobExecutionRepository`), never the technology behind them (no `SecretsManager*`, `Sqs*`, `Lambda*`, `EventBridge*`, `Mongo*` or `Azure*` interfaces). Only concrete implementations and their adapter packages carry the technology name (`AwsSecretsManagerSecretProvider`, `SqsWorkItemPublisher`, `MongoJobExecutionRepository` in `persistence/mongodb/`). ArchUnit enforces this for interfaces in `core`. GitHub, Jira and similar names are allowed in collector-specific ports, adapters and payloads (`GitHubPullRequestRepository`, `GitHubPullRequestSource`), because they name business data sources, not hosting or storage. The domain model they return (`PullRequest`) stays source-neutral, so another code host could reuse it.
 - **Depend on interfaces.** Use cases depend on ports, never on concrete adapters. Adapters implement ports.
 - **Constructor injection only.** Dependencies arrive through constructors as `final` fields. No `new` of collaborators inside business code, no static singletons, no service locators. Wiring happens only in the composition roots (`CoreWiring` and the host's wiring class). It's plain hand-written Java, with no reflection-based DI container such as Spring, to keep startup fast. If wiring outgrows that, Dagger 2 (compile-time) is the allowed upgrade.
@@ -182,7 +182,7 @@ Adding another host later means a new module with its own entry point, queue tri
 - **DTOs stay in their adapter.** GitHub JSON shapes, MongoDB documents, the message envelope and host event types are DTOs inside their adapter package. Mappers in that adapter convert DTO ⇄ domain at the boundary. A DTO never appears in a port signature or a domain/application class.
 - **Rich domain, thin edges.** Validation and invariants live in value objects and entities (for example, `Period` rejects end before start). The entry point, inbound dispatcher and adapters hold no business rules.
 - **SOLID.** One reason to change per class. New collectors are added by new implementations, not by growing `switch` statements in use cases (a single routing map in the inbound dispatcher is fine). Keep interfaces small and specific to the consumer.
-- **DRY, but not across boundaries.** Share code within a layer (for example a common retry/backoff helper in infrastructure, a shared upsert helper in `persistence/mongodb/`). Don't reuse a DTO as a domain model just to avoid a mapper. That duplication is intentional. Don't share code with `opex-aggregator-worker` through a library either; the two repos meet only at the message contract and the stored-data contract.
+- **DRY, but not across boundaries.** Share code within a layer (for example a common retry/backoff helper in infrastructure, a shared range-replace helper in `persistence/mongodb/`). Don't reuse a DTO as a domain model just to avoid a mapper. That duplication is intentional. Don't share code with `opex-aggregator-worker` through a library either; the two repos meet only at the message contract and the stored-data contract.
 
 ### Testing by layer
 
@@ -243,11 +243,11 @@ These commands are placeholders until the build is set up. Keep this section acc
 - Log tokens, connection strings, request headers with auth, or raw payloads that may contain personal data.
 - Commit or push to `main` directly. Every change reaches `main` through a pull request from a `feature/<kebab-case-description>` branch, merged with **squash merge** only (see **Branching and merging**).
 - Change the AsyncAPI contract in a breaking way. Add new fields as optional, or add a new message version. Change the aggregate message only by copying the aggregator's version.
-- Change a shared shape (`raw_*` and `job_executions` document shapes, and the indexes the aggregator reads by) in a breaking way. Add fields and indexes; don't rename, remove or retype them.
+- Change a shared shape (`raw_*` and `job_executions` document shapes) in a breaking way. Add fields; don't rename, remove or retype them.
 - Import a cloud SDK or host library into `core`, or name a `core` interface after a vendor technology.
 
 **Always**
-- **Make processing idempotent with proper upserts.** Queues deliver at least once, and a range may be re-run, so processing the same message twice must leave the data exactly as processing it once. Write with bulk upserts keyed on natural IDs (for example tenant + repo + PR number for raw PRs). Never use blind inserts.
+- **Make processing idempotent by replacing the range.** Queues deliver at least once, and a range may be re-run, so processing the same message twice must leave the data exactly as processing it once. `raw_*` are time-series collections, which support neither upserts nor unique indexes: a work item deletes the tenant's items for its source unit and date range, then inserts the curated items. Never insert into `raw_*` without first deleting the range. Job executions use conditional updates on the correlation ID.
 - **Report per-message outcomes.** The inbound dispatcher returns *succeeded*, *failed* (transient: set a short retry delay and retry, up to 3 retries) or *rejected* (can never succeed: send straight to the dead-letter queue without retrying) for each message, and the host acts on it (on AWS: success, batch item failure, or dead-letter send then success).
 - **Respect the concurrency limit.** At most 5 ingest work items run at once, enforced by the collector queue's event source mapping with maximum concurrency 5 and batch size 1. Never raise it, and never process more than one work item per invocation.
 - **Keep work inside the function timeout.** A work item must finish well within the function timeout, and the queue's visibility timeout stays above it, so there's no lease heartbeat. Prefer smaller work items over long-running ones.
@@ -255,10 +255,9 @@ These commands are placeholders until the build is set up. Keep this section acc
 - **Respect source rate limits.** Handle GitHub's rate-limit headers and 403/429 with exponential backoff, capped at about 10 seconds of total waiting per work item. If the request still fails, fail the work item so the queue redelivers it. Never sleep until a rate limit resets.
 - **Carry the correlation ID.** Fan-out generates one per published ingest work item; ingest copies it onto the chained aggregate; a work item received without one gets one derived from its message ID before anything else. The inbound dispatcher puts the tenant ID, correlation ID and message ID in the SLF4J MDC for the duration of the work item and clears them afterwards, so every log line includes them in the JSON output. Use cases and adapters don't pass them around for logging. Create correlation IDs per work item, never during SnapStart initialisation.
 - **Record job executions.** Each work-item chain has one shared job execution document keyed by its correlation ID, holding tenant, collector, source unit, `periodStart`, `periodEnd`, `status`, `collectedAt` and `aggregatedAt`. This worker creates it and writes only the collection fields: `COLLECTING`, `COLLECTION_FAILED`, `COLLECTION_REJECTED`, `COLLECTED`, and `collectedAt` (set once, before publishing the chained aggregate). Statuses only move forward: never overwrite `COLLECTED` with a collection status, or any aggregation status. If `collectedAt` is already set, skip collection and only publish the chained aggregate. The record is otherwise informational. Never use it to lock or gate execution.
-- **Never create collections or indexes, or set retention.** The data store's owner manages them. Document the indexes and retention this worker's queries need in the persistence and job executions designs, and flag any new need in the PR. Keep the `job_executions` document identical to `opex-aggregator-worker`'s; change it in both repos together.
 - **Document the shared shapes.** The `raw_*` document shapes the aggregator reads, and the shared `job_executions` document, are documented in the persistence design. Changes to them are flagged in the PR for a matching change in `opex-aggregator-worker`.
 - **Use UTC** everywhere for timestamps and time windows (`Instant`, never `LocalDateTime` for event times).
-- **Add a new source the same way as GitHub:** an adapter in `core/.../infrastructure/<source>/` with its own DTOs and mappers, implementing an application port; a `collector` enum value and payload in the AsyncAPI spec; its `raw_<vendor>_<vendor events>` document shape and required indexes documented in the persistence design; wiring in `CoreWiring`; and fixture-based tests.
+- **Add a new source the same way as GitHub:** an adapter in `core/.../infrastructure/<source>/` with its own DTOs and mappers, implementing an application port; a `collector` enum value and payload in the AsyncAPI spec; its `raw_<vendor>_<vendor events>` document shape documented in the persistence design; wiring in `CoreWiring`; and fixture-based tests.
 - **Add a new host the same way as AWS:** a new module with its entry point, queue trigger handling, cloud adapters implementing `core` interfaces, a host composition root that calls `CoreWiring`, an AsyncAPI binding and a deploy workflow. No changes to `core`.
 - Run `./gradlew build` before saying a change is done, and report failures honestly.
 
@@ -266,15 +265,15 @@ These commands are placeholders until the build is set up. Keep this section acc
 
 The app runs under one of three profiles, chosen by the `OPEX_PROFILE` environment variable (`LOCAL`, `QA` or `PROD`). Each profile loads its own core config file from `core/src/main/resources/config/`, and the host loads its matching host config file.
 
-| Profile | Where it runs | Config | Collection prefix |
+| Profile | Where it runs | Config | Database |
 |---|---|---|---|
-| `LOCAL` | Your machine, with MiniStack and the Atlas free-tier cluster | `application-local.yaml` + `aws-local.yaml` | `local_` |
-| `QA` | QA environment (AWS today), deployed by PR workflows | `application-qa.yaml` + `aws-qa.yaml` | `qa_` |
-| `PROD` | PROD environment (AWS today), deployed by `main` workflow | `application-prod.yaml` + `aws-prod.yaml` | `prod_` |
+| `LOCAL` | Your machine, with MiniStack and the Atlas free-tier cluster | `application-local.yaml` + `aws-local.yaml` | `opex_local` |
+| `QA` | QA environment (AWS today), deployed by PR workflows | `application-qa.yaml` + `aws-qa.yaml` | `opex_qa` |
+| `PROD` | PROD environment (AWS today), deployed by `main` workflow | `application-prod.yaml` + `aws-prod.yaml` | `opex_prod` |
 
-- **Profile handling lives only in the composition roots.** `AppConfig` resolves the profile once and loads that profile's file. The wiring classes pass plain values (collection names, secret names, endpoints) to the adapters. Domain, application and adapter code never check which profile is active.
+- **Profile handling lives only in the composition roots.** `AppConfig` resolves the profile once and loads that profile's file. The wiring classes pass plain values (the database name, secret names, endpoints) to the adapters. Domain, application and adapter code never check which profile is active.
 - **Fail fast.** A missing or unknown `OPEX_PROFILE`, or a missing required setting, stops startup with a clear error. There's no silent default to PROD.
-- **Collection names are prefixed with the environment,** for example `qa_raw_github_prs`. Ingest writes curated source data to `<env>_raw_<vendor>_<vendor events>` (`raw_github_prs`, `raw_sonarqube_projects`, `raw_pagerduty_incidents`, `raw_jira_tickets`). Job executions go to `<env>_job_executions`. The prefix is the lowercase profile plus `_`. It's applied in one place in the persistence adapter (a single collection-naming helper fed by `AppConfig`), never by hand-written prefixed names elsewhere. The aggregator uses the same prefix rule, so both workers in one environment see the same collections, including the shared `<env>_job_executions`.
+- **Each environment has its own database** on the one Atlas cluster: `opex_local`, `opex_qa` or `opex_prod`, named by the profile's `dataStore.database` setting. Collection names are the same in every environment and carry no environment prefix, for example `raw_github_prs` in `opex_qa`. Ingest writes curated source data to `raw_<vendor>_<vendor events>` (`raw_github_prs`, `raw_sonarqube_projects`, `raw_pagerduty_incidents`, `raw_jira_tickets`), and job executions go to `job_executions`. The MongoDB client is bound to the configured database in one place in the persistence adapter; any database name in `mongodb-uri` is ignored. The aggregator uses the same database, so both workers in one environment see the same collections, including the shared `job_executions`.
 - **Environment variables.** Every profile reads the same variables; a missing one stops startup:
 
   | Variable | Holds |
@@ -290,8 +289,8 @@ The app runs under one of three profiles, chosen by the `OPEX_PROFILE` environme
 - **Queue addresses** are host configuration: `AwsWiring` reads them from the environment variables above and gives them to `SqsWorkItemPublisher` and the dead-letter sender. LOCAL creates all three queues in MiniStack.
 - **Config files hold no secrets.** Credentials always come from the host's secret store through `SecretProvider` (the GitHub token, `opex/<env>/shared/mongodb`), in every profile:
   - **QA / PROD (AWS):** real AWS Secrets Manager in that environment's account. `opex/<env>/shared/mongodb` is the environment's one shared Atlas secret, used by every opex service that reaches Atlas.
-  - **LOCAL:** **MiniStack** running as a local Docker container emulates Secrets Manager and SQS. `aws-local.yaml` sets the AWS endpoint override to MiniStack, and `AwsWiring` applies it to every AWS SDK client. No other code knows it's talking to MiniStack. Seed the local secrets into MiniStack yourself (including `opex/local/shared/mongodb` with the three keys for the Atlas free-tier cluster) and never commit their values. LOCAL uses `local_`-prefixed collections, so it never touches QA or PROD data.
-- Cloud accounts, regions and the Atlas clusters, users and network access for QA and PROD are set outside this repo (`opex-infra-cdk` and the Atlas project). Never guess or hard-code them here.
+  - **LOCAL:** **MiniStack** running as a local Docker container emulates Secrets Manager and SQS. `aws-local.yaml` sets the AWS endpoint override to MiniStack, and `AwsWiring` applies it to every AWS SDK client. No other code knows it's talking to MiniStack. Seed the local secrets into MiniStack yourself (including `opex/local/shared/mongodb` with the three keys for the Atlas free-tier cluster) and never commit their values. LOCAL uses the `opex_local` database, so it never touches QA or PROD data.
+- Cloud accounts, regions, and the Atlas cluster, databases, users and network access are set outside this repo (`opex-infra-cdk` and the Atlas project). Never guess or hard-code them here.
 
 ## Decided
 
@@ -304,18 +303,19 @@ The app runs under one of three profiles, chosen by the `OPEX_PROFILE` environme
 - Data access: storage-neutral repository ports; MongoDB only inside the persistence adapter, which uses the MongoDB Java driver against Atlas directly
 - Atlas network access: IP access list open to all addresses; TLS plus the environment's database user; connection string and user in the secret store as `opex/<env>/shared/mongodb` (`mongodb-uri`, `mongodb-user`, `mongodb-pass`), one secret per environment shared by every opex service
 - Infrastructure: provisioned with CDK in `opex-infra-cdk`, not this repo
-- Profiles: `LOCAL`, `QA`, `PROD` via `OPEX_PROFILE`; collections prefixed by environment (`qa_raw_github_prs`, `qa_job_executions`)
-- Collection naming: ingest → `<env>_raw_<vendor>_<vendor events>`; job executions → `<env>_job_executions`
-- Collection ownership: this worker owns the `raw_*` document shapes; the `job_executions` document is shared and defined identically in both repos; the aggregator owns `daily_metrics`. Collections, indexes and retention are managed by the data store's owner, never by this worker
+- Profiles: `LOCAL`, `QA`, `PROD` via `OPEX_PROFILE`; one database per environment on one cluster (`opex_local`, `opex_qa`, `opex_prod`), with the same collection names in each
+- Collection naming: ingest → `raw_<vendor>_<vendor events>`; job executions → `job_executions`; no environment prefix
+- Collection ownership: this worker owns the `raw_*` document shapes; the `job_executions` document is shared and defined identically in both repos; the aggregator owns `daily_metrics`.
 - Shared shapes: envelope (each queue's consumer owns its contract), `raw_*` documents (owned here), job execution document (identical in both repos); each repo has its own copy with contract tests; additive changes only
 - Tenant source configuration: MongoDB Atlas, owned and written by `opex-web-api` (read-only here)
 - GitHub auth: one shared PAT stored as plaintext in the host's secret store (AWS Secrets Manager on AWS, named by `OPEX_GITHUB_TOKEN_SECRET_NAME`), read through `SecretProvider`. Tenants never see it.
 - Secrets: `SecretProvider` is a neutral interface in `core`, used only by composition roots
-- Idempotency: natural-key bulk upserts; no separate idempotency store
+- Raw data: `raw_*` are time-series collections, created outside this repo; one document per finished item, time field = when it finished, meta field = tenant + source unit
+- Idempotency: each work item replaces its range in `raw_*` (delete, then insert); no upserts, no unique indexes, no separate idempotency store
 - AsyncAPI spec: `asyncapi.yaml` at the repo root, transport-neutral channels with SQS as the AWS binding; the consumer owns each message (ingest here, aggregate in `opex-aggregator-worker`, copied here); message classes written by hand, with sync tests
 - Ingest: pulls and curates a UTC date range, then publishes a chained aggregate work item for it, with the same correlation ID, to the aggregator queue
 - Correlation ID: `correlationId` in the envelope (optional), created by fan-out per work item, carried from ingest to its chained aggregate, derived from the message ID on receipt when missing or malformed, the job execution's key and logged on every work-item line (MDC)
-- Job executions: `<env>_job_executions` collection, one document per work-item chain keyed by correlation ID, with forward-only `status`, `collectedAt` (set once; the success signal) and `aggregatedAt` (the aggregator's)
+- Job executions: `job_executions` collection, one document per work-item chain keyed by correlation ID, with forward-only `status`, `collectedAt` (set once; the success signal) and `aggregatedAt` (the aggregator's)
 - Recovery: daily fan-out publishes per tenant × repo one ingest range, from the day after the latest collected `periodEnd` to yesterday, capped by the recovery window. It publishes no aggregate work; aggregates are chained only from successful ingests, and a failed aggregate is recovered from the aggregator's dead-letter queue. The aggregator has no schedule
 - Rate limits: exponential backoff capped at ~10 s, then fail the work item for redelivery
 - Concurrency: at most 5 concurrent ingest work items: event source mapping with batch size 1 and maximum concurrency 5 (the aggregator's 5 is separate)

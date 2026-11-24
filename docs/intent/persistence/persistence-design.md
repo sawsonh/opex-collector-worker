@@ -9,10 +9,9 @@ prefix: PER
 
 The persistence adapter is the only part of the collector that knows the data is in MongoDB. It implements the storage-neutral ports with the MongoDB Java driver (sync) against Atlas, and it owns:
 
-- collection naming;
-- the indexes its queries rely on, documented as requirements on the data store's owner;
+- the database binding and collection names;
 - the document DTOs and their mappers;
-- upsert mechanics;
+- write mechanics (range replacement for `raw_*`, conditional updates for job executions);
 - connection handling under SnapStart;
 - `DataStoreHealth` (the health check).
 
@@ -37,20 +36,23 @@ It lives in `core/.../infrastructure/persistence/`. `DataStoreHealth` sits in th
 | `socketTimeout` | 30 s | Bounds a single operation |
 | `retryWrites`, `retryReads` | true | Absorbs Atlas primary elections |
 
-The database name is the per-profile setting `dataStore.database` (default `opex`). It's the same for every opex service in an environment.
+### Database binding
 
-## Collection naming
+Each environment has its own database on the one Atlas cluster. Its name is the required per-profile setting `dataStore.database`:
 
-`CollectionNames`, built from `AppConfig`, is the only place a collection name is built:
+| Profile | `dataStore.database` |
+|---|---|
+| `LOCAL` | `opex_local` |
+| `QA` | `opex_qa` |
+| `PROD` | `opex_prod` |
 
-- the name is `<prefix><base>`, where the prefix is the lowercase profile plus `_` (`local_`, `qa_`, `prod_`);
-- the base names are `raw_github_prs`, `job_executions` and the tenant source configuration collection (see **Tenant source configuration**).
+There's no default: a missing value stops startup. Every opex service in an environment uses the same database.
 
-## Collections and indexes
+`MongoClientHolder` is the only place that selects a database. Alongside the client, it hands out the `MongoDatabase` for `dataStore.database`, and every repository and `DataStoreHealth` works through that object. Nothing else calls `getDatabase`. Any database name in the path of `mongodb-uri` is ignored, so the URI decides only where the cluster is and how to connect.
 
-This worker never creates collections or indexes and sets no retention policy. The data store's owner manages them, outside this repo. MongoDB creates a collection on its first write, so a missing collection never fails a work item. A missing index only slows queries, except the `natural_key` unique index, which also prevents duplicate PRs under concurrent deliveries.
+## Collection names
 
-The indexes this worker's reads and writes rely on are listed with each collection below and in the job executions design. They're requirements on the data store's owner, collected in the HLD.
+`CollectionNames` holds the collection names as constants: `raw_github_prs`, `job_executions` and `tenant_configurations`. They're the same in every environment; the database is what differs. Repositories take their names from `CollectionNames`, never from string literals of their own.
 
 ## Health check
 
@@ -58,45 +60,83 @@ The indexes this worker's reads and writes rely on are listed with each collecti
 
 ## Curated PR document
 
-Collection: `<env>_raw_github_prs`. One document per merged PR. This shape is the stored-data contract `opex-aggregator-worker` reads. This repo owns it, and the aggregator copies the test fixtures in `core/src/test/resources/fixtures/persistence/raw_github_prs/` for its contract tests. The GitHub ingest design defines what each domain field means. This design defines how it's stored.
+Collection: `raw_github_prs`, a **time-series collection** with `timeField: "mergedAt"` and `metaField: "meta"`. It's created outside this repo before the first write. One document per merged PR. This shape is the stored-data contract `opex-aggregator-worker` reads. This repo owns it, and the aggregator copies the test fixtures in `core/src/test/resources/fixtures/persistence/raw_github_prs/` for its contract tests. The GitHub ingest design defines how each field is obtained. This design defines how it's stored.
 
 | Field | BSON type | Meaning |
 |---|---|---|
-| `_id` | ObjectId | Generated; nothing reads it |
-| `tenantId` | string | Tenant UUID |
-| `repo` | string | Source unit: lowercase `owner/repo` |
+| `mergedAt` | date | When the PR was merged. The time field |
+| `meta.tenantId` | string | Tenant UUID |
+| `meta.repo` | string | Source unit: lowercase `owner/repo` |
+| `prKey` | string | `<tenantId>:<repo>:<number>`, the PR's identity across stores |
 | `number` | int32 | PR number |
-| `authorId` | int64 | GitHub numeric user ID of the PR author |
-| `authorIsBot` | bool | Whether the author is a bot account |
-| `openedAt` | date | When the PR was created |
-| `mergedAt` | date | When the PR was merged |
-| `mergedDate` | string | `yyyy-MM-dd` of `mergedAt` in UTC; the range key |
-| `size.additions`, `size.deletions`, `size.changedFiles` | int32 | Size of the change |
+| `author.id` | int64 | GitHub numeric user ID of the PR author |
+| `author.isBot` | bool | Whether the author is a bot account |
+| `createdAt` | date | When the PR was opened |
+| `readyForReviewAt` | date or null | When the PR was last marked ready for review; null if it was never a draft |
+| `size.additions`, `size.deletions`, `size.changedFiles` | int32 | Lines added, lines deleted, files changed |
+| `size.files.added`, `.removed`, `.modified`, `.renamed` | int32 | Changed files by status |
 | `commits.count` | int32 | Number of commits |
-| `commits.firstCommittedAt` | date or null | Earliest commit's committer date |
-| `reviews` | array | `{ reviewerId: int64, reviewerIsBot: bool, state: string, submittedAt: date }` |
-| `comments` | array | `{ authorId: int64, authorIsBot: bool, kind: "ISSUE" or "REVIEW", createdAt: date }` |
-| `ingestedAt` | date | When the PR was first stored |
-| `updatedAt` | date | When the PR was last stored |
+| `commits.firstCommittedAt`, `commits.lastCommittedAt` | date or null | Earliest and latest commit's committer date |
+| `reviews` | array | `{ reviewerId: int64, reviewerIsBot: bool, state: string, submittedAt: date }`, one per review submission |
+| `comments` | array | `{ authorId: int64, authorIsBot: bool, kind: "ISSUE" or "REVIEW", createdAt: date }`, one per conversation or inline review comment |
+| `ingestedAt` | date | When this document was written |
 
-The document holds no titles, bodies, comment text, logins or emails. Engagement is carried as user IDs and timestamps only, which is everything the metrics need.
+`_id` is generated by the driver and nothing reads it.
 
-Indexes required on this collection (created by the data store's owner):
+Example:
 
-| Index name | Keys | Options | Serves |
-|---|---|---|---|
-| `natural_key` | `tenantId: 1, repo: 1, number: 1` | `unique: true` | Upserts; prevents duplicates under concurrent deliveries |
-| `merged_date_range` | `tenantId: 1, repo: 1, mergedDate: 1` | — | The aggregator reading a tenant's PRs by repo and merge date range |
+```json
+{
+  "mergedAt": { "$date": "2026-11-22T15:42:10Z" },
+  "meta": { "tenantId": "0b741cf9-68eb-4c78-a7cc-6835c0b0bf74", "repo": "acme/widgets" },
+  "prKey": "0b741cf9-68eb-4c78-a7cc-6835c0b0bf74:acme/widgets:1287",
+  "number": 1287,
+  "author": { "id": { "$numberLong": "5832190" }, "isBot": false },
+  "createdAt": { "$date": "2026-11-20T09:15:03Z" },
+  "readyForReviewAt": { "$date": "2026-11-20T11:02:47Z" },
+  "size": {
+    "additions": 412, "deletions": 87, "changedFiles": 9,
+    "files": { "added": 3, "removed": 1, "modified": 4, "renamed": 1 }
+  },
+  "commits": {
+    "count": 6,
+    "firstCommittedAt": { "$date": "2026-11-19T16:20:11Z" },
+    "lastCommittedAt": { "$date": "2026-11-22T14:58:30Z" }
+  },
+  "reviews": [
+    { "reviewerId": { "$numberLong": "7710342" }, "reviewerIsBot": false, "state": "COMMENTED", "submittedAt": { "$date": "2026-11-20T13:30:00Z" } },
+    { "reviewerId": { "$numberLong": "7710342" }, "reviewerIsBot": false, "state": "APPROVED", "submittedAt": { "$date": "2026-11-22T10:05:44Z" } }
+  ],
+  "comments": [
+    { "authorId": { "$numberLong": "41898282" }, "authorIsBot": true, "kind": "ISSUE", "createdAt": { "$date": "2026-11-20T09:16:10Z" } },
+    { "authorId": { "$numberLong": "7710342" }, "authorIsBot": false, "kind": "REVIEW", "createdAt": { "$date": "2026-11-20T13:29:51Z" } }
+  ],
+  "ingestedAt": { "$date": "2026-11-23T02:00:41Z" }
+}
+```
+
+The document holds everything the aggregator needs and nothing more. The aggregator, not this repo, defines the metrics:
+
+| Metric | Derived from |
+|---|---|
+| Cycle time | `createdAt` (or `readyForReviewAt`, or `commits.firstCommittedAt`) to `mergedAt` |
+| Complexity | `size` |
+| Number of comments | `comments`, and `reviews` if submissions count |
+| Time to first engagement | `createdAt` to the earliest `comments.createdAt` or `reviews.submittedAt` by someone other than the author |
+| First engagement to merge | That first engagement to `mergedAt` |
+
+The document holds no titles, bodies, comment text, logins, emails or file names. Engagement is carried as user IDs and timestamps only.
+
+A UTC day `d` is the half-open range `mergedAt` ≥ `d`T00:00Z and < `d+1`T00:00Z. A period `periodStart`..`periodEnd` (inclusive days) is `mergedAt` ≥ `periodStart`T00:00Z and < (`periodEnd` + 1 day)T00:00Z.
 
 ## Writes
 
-- **Curated PRs.** One unordered `bulkWrite` of `UpdateOne` operations per batch of at most 500 PRs:
-  - each operation filters on the natural key, with `upsert: true`;
-  - it uses `$set` for every curated field and `updatedAt`, and `$setOnInsert` for `ingestedAt`;
-  - arrays are replaced whole, so a re-run picks up late reviews and comments for a PR in its range, and processing twice leaves the same document.
+- **Curated PRs: replace the range.** A time-series collection supports neither upserts nor unique indexes, so a work item replaces its range instead:
+  1. `deleteMany` on `meta.tenantId`, `meta.repo` and the period's `mergedAt` range;
+  2. then `insertMany`, unordered, in batches of at most 500, of the curated PRs merged in that range.
 
-  A duplicate-key error from two concurrent upserts of the same PR is retried once, because the driver doesn't retry it automatically in every case.
-- **Job executions.** Each port method is one `findOneAndUpdate` (or `updateOne`) on `_id` = correlation ID, written as an **update pipeline** so each rule holds in one atomic statement:
+  Processing a range twice leaves exactly what processing it once does, and a re-run picks up reviews and comments added since. If the insert fails partway, the work item fails, and the retry deletes and inserts again. Between the delete and the insert the range is briefly empty or partial. Nothing reads it in that window, because `collectedAt` is set, and the chained aggregate published, only after the insert succeeds.
+- **Job executions** (an ordinary collection). Each port method is one `findOneAndUpdate` (or `updateOne`) on `_id` = correlation ID, written as an **update pipeline** so each rule holds in one atomic statement:
   - `recordCollecting` upserts. It writes the identity fields only on insert, and returns the document so the recorder can see `collectedAt` and detect a correlation ID conflict;
   - `status` uses `$cond`, so a collection status never replaces `COLLECTED` or an aggregation status;
   - `collectedAt` uses `$ifNull` on itself, so it's set once.
@@ -108,11 +148,11 @@ Indexes required on this collection (created by the data store's owner):
   - then `$sort periodEnd: -1`;
   - then `$group` by source unit taking the `$first` `periodEnd`.
 
-  It's served by `latest_collected`. Source units with no match are absent from the result.
+  Source units with no match are absent from the result.
 
 ## Tenant source configuration
 
-Collection: `<env>_tenant_configurations`. `opex-web-api` owns and writes it. This worker only reads it, so it doesn't declare or create it.
+Collection: `tenant_configurations`. `opex-web-api` owns and writes it. This worker only reads it.
 
 There's one document per tenant. Each document has:
 
@@ -138,14 +178,13 @@ No driver or BSON type crosses the adapter boundary.
 
 ## Testing
 
-Repository and `DataStoreHealth` tests run against a MongoDB Testcontainer on the same major version as the Atlas clusters. They cover:
+Repository and `DataStoreHealth` tests run against a MongoDB Testcontainer on the same major version as the Atlas cluster. Test setup creates `raw_github_prs` as a time-series collection with the same options as in Atlas. They cover:
 
-- upsert idempotency;
+- range replacement: processing a range twice leaves the same documents, and adjacent days and other tenants and repos are untouched;
 - the status rules under repeated and out-of-order writes;
 - the recovery query;
-- writes into collections that don't exist yet, which MongoDB creates on first write.
-
-Tests create the indexes listed here in the container, so they exercise the same query plans as Atlas.
+- job execution writes into a collection that doesn't exist yet, which MongoDB creates on first write;
+- that every read and write goes to the configured database, even when the URI names another one.
 
 The raw PR fixtures are generated from these tests' documents, so the fixtures the aggregator copies always match what's written.
 
@@ -155,9 +194,13 @@ The raw PR fixtures are generated from these tests' documents, so the fixtures t
 |---|---|---|---|
 | Lazy client creation in a holder | Create on first use | Create in `CoreWiring`; create in a SnapStart `afterRestore` hook | Nothing connection-related can be in the snapshot, and the code is the same on every host. A restore hook is AWS-specific and would still need a lazy fallback for non-SnapStart runs. |
 | Pool size 2 | 2 | Driver default (100) | One work item per invocation needs one connection, plus one for monitoring overlap. Ten environments across both workers stay tiny against Atlas limits. |
-| The worker never creates collections or indexes, and sets no retention policy | Managed outside this repo | A bootstrap invocation on every deploy that declares and creates them | Collection, index and retention management belongs to the data store's owner, not to the services that use it. This repo states what its queries need instead. |
-| Raw PRs keyed by tenant + repo + number, with a generated `_id` and a unique index required on the natural key | Unique compound index | A composite string `_id` | Keeps the natural key queryable field by field, and the unique index also guards against concurrent upserts. |
-| Range key `mergedDate` as a `yyyy-MM-dd` string | String date | A range query on `mergedAt` | Matches how periods are expressed everywhere (inclusive UTC days), so the aggregator's range read is an exact `$gte`/`$lte` on dates, with no end-of-day arithmetic. |
+| The database is chosen by `dataStore.database`, bound once in `MongoClientHolder` | The database named in the `mongodb-uri` path; each repository calling `getDatabase` itself | The URI comes from a secret shared by every opex service, so the environment's database stays visible in this repo's profile config. One binding point means no repository can reach another database by mistake. |
+| `dataStore.database` is required, with no default | A default such as `opex`; deriving it from the profile | A missing setting fails at startup instead of writing to the wrong database. The profile config states the name outright. |
+| `raw_github_prs` is a time-series collection with `meta` = `{tenantId, repo}` and time = `mergedAt` | An ordinary collection with natural-key upserts and a unique index | A merged PR is a finished event, read by tenant, repo and merge time, which is what time-series storage is built for. Upserts and uniqueness are given up for it. |
+| `meta` holds the tenant and repo, not the PR number | `meta` = `prKey` | MongoDB groups documents with the same `meta` into buckets. A per-PR `meta` would give every PR its own bucket, losing the storage and query benefits. |
+| Idempotency by deleting the work item's range, then inserting | Plain inserts; upserts (unsupported on time-series) | Retries and re-runs must not duplicate PRs. Deleting by `meta` and time range needs no unique index. Two runs of the same range at the same moment can still store a PR twice, which is accepted as rare. |
+| No index on `prKey` | A secondary index | Nothing queries by `prKey`; it identifies a PR for consumers that deduplicate or join. |
+| The range is `mergedAt` as a half-open UTC interval | A separate `mergedDate` string | `mergedAt` is the time field, so range reads use the time-series index directly, and a second date field would duplicate it. |
 | No PR titles, text, logins or emails stored | User IDs and timestamps only | Store titles and logins for display | The metrics need none of them, and leaving them out keeps personal data out of the store. Consumers needing display data are out of scope. |
 | Bot flags stored per engagement | Store `isBot` | Filter bots out at ingest | Excluding bots from engagement is a metric definition, which belongs to the aggregator. Storing the flag keeps that choice there. |
 
@@ -165,10 +208,9 @@ The raw PR fixtures are generated from these tests' documents, so the fixtures t
 
 ### Resolved
 1. ✅ The curated PR document shape is owned here. The aggregator copies the fixtures.
-2. ✅ The index the aggregator reads by is `merged_date_range`: `tenantId, repo, mergedDate`. The data store's owner creates it.
-3. ✅ The tenant source configuration is `<env>_tenant_configurations`, with one document per tenant and one section per source.
-4. ✅ A repo renamed or transferred on GitHub becomes a new source unit. Its earlier curated PRs stay under the old name.
-5. ✅ If a bulk upsert partly fails, the whole work item fails and is retried. Re-applying the upserts that already succeeded leaves them unchanged.
+2. ✅ The tenant source configuration is `tenant_configurations`, with one document per tenant and one section per source.
+3. ✅ A repo renamed or transferred on GitHub becomes a new source unit. Its earlier curated PRs stay under the old name.
+4. ✅ If the insert partly fails, the whole work item fails and is retried, and the retry replaces the range again.
 
 ### Open
 1. **Exact field names in `tenant_configurations`.** The names of the document ID, tenant ID and timestamp fields; the `github` page limit; and the fields of each repo entry (for example whether it holds a URL, or an owner and a name). `opex-web-api` defines them.
