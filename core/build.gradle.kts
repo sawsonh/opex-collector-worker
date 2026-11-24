@@ -17,7 +17,7 @@ dependencies {
   testImplementation(libs.testcontainers.mongodb)
   testImplementation(libs.json.schema.validator)
   testRuntimeOnly(libs.junit.launcher)
-  testRuntimeOnly(libs.logback.classic)
+  testImplementation(libs.logback.classic)
 }
 
 tasks.withType<Test>().configureEach {
