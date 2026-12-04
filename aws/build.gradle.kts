@@ -28,7 +28,7 @@ dependencies {
   testImplementation(libs.testcontainers.junit)
   testImplementation(libs.testcontainers.core)
   testRuntimeOnly(libs.junit.launcher)
-  testRuntimeOnly(libs.logback.classic)
+  testImplementation(libs.logback.classic)
 }
 
 tasks.shadowJar {
@@ -50,4 +50,9 @@ val lambdaZip by tasks.registering(Zip::class) {
       "${zip.name} is ${zip.length()} bytes; Lambda's direct-upload limit is $limit bytes"
     }
   }
+}
+
+tasks.withType<Test>().configureEach {
+  // The pipeline checks read the GitHub Actions workflows at the repo root.
+  systemProperty("opex.workflows", rootProject.file(".github/workflows").absolutePath)
 }
