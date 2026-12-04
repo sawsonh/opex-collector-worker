@@ -112,7 +112,7 @@ class AppConfigTest {
     // @spec CFG-CONF-003
     @Test
     void rejectsAMissingKey() {
-      assertThatThrownBy(() -> loadQa(VALID.replace("    maxAttempts: 4\n", "")))
+      assertThatThrownBy(() -> loadQa(VALID.replace("  maxAttempts: 4\n", "")))
           .isInstanceOf(ConfigurationException.class)
           .hasMessageContaining("retry.maxAttempts");
     }

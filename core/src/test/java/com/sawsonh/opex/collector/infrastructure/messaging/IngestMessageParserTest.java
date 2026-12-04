@@ -16,7 +16,6 @@ import com.sawsonh.opex.collector.domain.model.Collector;
 import com.sawsonh.opex.collector.domain.model.Period;
 import com.sawsonh.opex.collector.domain.model.Repo;
 import com.sawsonh.opex.collector.domain.model.TenantId;
-import com.sawsonh.opex.collector.infrastructure.messaging.dto.IngestEnvelope;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;

@@ -52,7 +52,7 @@ class ArchitectureTest {
           .onlyDependOnClassesThat()
           .resideInAnyPackage(DOMAIN, "java..");
 
-  // @spec ARC-002
+  // @spec ARC-002, JOB-PORT-001
   @ArchTest
   static final ArchRule applicationDependsOnlyOnDomainJdkAndSlf4j =
       classes()
@@ -111,7 +111,7 @@ class ArchitectureTest {
           .resideInAnyPackage(
               "software.amazon..", "com.amazonaws..", "com.azure..", "com.microsoft.azure..");
 
-  // @spec ARC-007
+  // @spec ARC-007, PER-ERR-002
   @ArchTest
   static final ArchRule mongoTypesStayInPersistence =
       noClasses()

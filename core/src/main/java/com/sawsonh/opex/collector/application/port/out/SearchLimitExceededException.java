@@ -10,7 +10,7 @@ public final class SearchLimitExceededException extends RuntimeException {
   private final int hour;
 
   public SearchLimitExceededException(LocalDate day, int hour) {
-    super("hour " + hour + " on " + day + " over 1000 results");
+    super(String.format("hour %02d on %s over 1000 results", hour, day));
     this.day = day;
     this.hour = hour;
   }

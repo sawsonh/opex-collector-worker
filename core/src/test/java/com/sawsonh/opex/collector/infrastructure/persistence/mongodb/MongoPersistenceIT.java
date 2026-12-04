@@ -441,10 +441,7 @@ class MongoPersistenceIT {
     }
   }
 
-  /**
-   * The tenant configuration shape is assumed here until opex-web-api defines its field names:
-   * {@code {tenantId: ObjectId, github: {pageLimit, repos: [{url}]}}}.
-   */
+  /** The documents have the shape opex-web-api's tenant configuration design defines. */
   @Nested
   class TenantSourceConfiguration {
 
@@ -452,28 +449,24 @@ class MongoPersistenceIT {
       return db.getCollection(CollectionNames.TENANT_CONFIGURATIONS);
     }
 
-    Document config(TenantId tenant, Object... repoUrls) {
-      List<Document> repos = new ArrayList<>();
-      for (Object url : repoUrls) {
-        repos.add(new Document("url", url));
+    Document config(TenantId tenant, Object... repoKeys) {
+      ObjectId id = new ObjectId(tenant.value());
+      List<Document> items = new ArrayList<>();
+      for (Object key : repoKeys) {
+        items.add(new Document("key", key));
       }
-      return new Document("tenantId", new ObjectId(tenant.value()))
+      return new Document("_id", id)
+          .append("tenantId", id)
           .append(
               "github",
-              new Document("pageLimit", 100).append("repos", repos).append("futureField", true))
-          .append("jira", new Document("projects", List.of("OPS")))
-          .append("dmaic", new Document("source", "jira"));
+              new Document("items", items).append("version", 1).append("futureField", true))
+          .append("jira", new Document("items", List.of(new Document("key", "OPS"))));
     }
 
     // @spec PER-CFG-002, PER-CFG-003
     @Test
     void mapsGitHubReposToSourceUnitsAndIgnoresOtherSections() {
-      configs()
-          .insertOne(
-              config(
-                  TENANT,
-                  "https://github.com/Acme/Widgets",
-                  "https://github.com/acme/gadgets.git"));
+      configs().insertOne(config(TENANT, "Acme/Widgets", "acme/gadgets"));
       List<ConfiguredSourceUnit> units =
           new MongoSourceConfigRepository(holder).configuredSourceUnits();
       assertThat(units)
@@ -488,13 +481,7 @@ class MongoPersistenceIT {
     // @spec PER-CFG-004
     @Test
     void skipsAnUnmappableEntryWithAWarningNamingTheTenant() {
-      configs()
-          .insertOne(
-              config(
-                  TENANT,
-                  "https://gitlab.com/acme/widgets",
-                  42,
-                  "https://github.com/acme/gadgets"));
+      configs().insertOne(config(TENANT, "https://github.com/acme/widgets", 42, "acme/gadgets"));
       List<ConfiguredSourceUnit> units =
           new MongoSourceConfigRepository(holder).configuredSourceUnits();
       assertThat(units)
@@ -510,7 +497,7 @@ class MongoPersistenceIT {
     // @spec PER-CFG-001
     @Test
     void neverWritesTheConfiguration() {
-      configs().insertOne(config(TENANT, "https://github.com/acme/widgets"));
+      configs().insertOne(config(TENANT, "acme/widgets"));
       Document before = configs().find().first();
       new MongoSourceConfigRepository(holder).configuredSourceUnits();
       assertThat(configs().find().first()).isEqualTo(before);

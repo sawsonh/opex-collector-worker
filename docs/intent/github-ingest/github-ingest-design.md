@@ -148,9 +148,6 @@ Titles, bodies, comment text, logins, emails and file names are never requested,
 2. ✅ A repo renamed or transferred on GitHub is rejected with `SOURCE_UNIT_MOVED`.
 3. ✅ Ingest doesn't check the tenant configuration.
 
-### Open
-1. **The `github` page limit in `tenant_configurations`.** The tenant configuration holds a page limit for GitHub. This design pages by its own fixed sizes and caps. If the page limit is meant to cap how much is pulled per tenant, fan-out would need to carry it in the payload. Its meaning and field name depend on `opex-web-api`.
-
 ### Deferred
 1. **A work item that can't finish within the function timeout.** A very busy repo over a 7-day range could take longer than the function timeout, fail on every attempt, and reach the dead-letter queue. Shorter ranges by hand are the remedy. A time budget per work item can come later if it happens.
 2. **GitHub Enterprise Server.** Only `github.com` is supported.

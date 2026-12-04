@@ -21,7 +21,6 @@ import com.sawsonh.opex.collector.domain.model.Repo;
 import com.sawsonh.opex.collector.domain.model.TenantId;
 import com.sawsonh.opex.collector.domain.model.WorkItem;
 import com.sawsonh.opex.collector.infrastructure.messaging.dto.GitHubIngestPayload;
-import com.sawsonh.opex.collector.infrastructure.messaging.dto.IngestEnvelope;
 import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;

@@ -150,20 +150,14 @@ Collection: `tenant_configurations`. `opex-web-api` owns and writes it. This wor
 
 Its tenant ID is the `_id` of the tenant's document in `tenants`, which `opex-web-api` also owns. This worker never reads `tenants`: the tenant source configuration alone decides what's collected, whatever the tenant's type.
 
-There's one document per tenant. Each document has:
+`opex-web-api`'s tenant configuration design defines the document. There's one per tenant, with one section per source system (`github`, `jira`, `sonarqube`, `pagerduty`). A section is present once the tenant has saved it, and may have no items. The fields this worker reads:
 
-- a document ID, the tenant ID, and created and updated timestamps;
-- one section per source, each present only when the tenant has configured that source:
-
-| Section | Holds (at least) | Used by the collector |
+| Field | Type | Meaning |
 |---|---|---|
-| `github` | A page limit, and a list of repos | Yes: one source unit per repo |
-| `jira` | A list of projects | Not yet (future collector) |
-| `pagerduty` | A team ID | Not yet (future collector) |
-| `sonarqube` | A list of projects | Not yet (future collector) |
-| `dmaic` | A `source` naming another section (for example `jira`), plus that source's settings | No |
+| `tenantId` | ObjectId | The tenant |
+| `github.items[].key` | String | A repo as `owner/name`, in the casing the tenant typed |
 
-`SourceConfigRepository` is read-only. It maps each document's sections for the registered collectors to the domain's list of `(tenant, collector, source unit, target)` entries, normalising GitHub repos to the source unit form and keeping the repo URL as configured as the target. It ignores sections for collectors that aren't registered, and fields it doesn't know. An entry that can't be mapped is skipped with a `WARN` naming the tenant.
+`SourceConfigRepository` is read-only. It maps each document's sections for the registered collectors to the domain's list of `(tenant, collector, source unit, target)` entries, with each GitHub repo as the target in its configured casing and its lowercase `owner/name` as the source unit. It ignores sections for collectors that aren't registered, and fields it doesn't know. An entry that can't be mapped is skipped with a `WARN` naming the tenant.
 
 ## Errors
 
@@ -204,12 +198,9 @@ The raw PR fixtures are generated from these tests' documents, so the fixtures t
 
 ### Resolved
 1. ✅ The curated PR document shape is owned here. The aggregator copies the fixtures.
-2. ✅ The tenant source configuration is `tenant_configurations`, with one document per tenant and one section per source.
+2. ✅ The tenant source configuration is `tenant_configurations`, with one document per tenant and one section per source. `opex-web-api` defines its fields.
 3. ✅ A repo renamed or transferred on GitHub becomes a new source unit. Its earlier curated PRs stay under the old name.
 4. ✅ If the insert partly fails, the whole work item fails and is retried, and the retry replaces the range again.
-
-### Open
-1. **Exact field names in `tenant_configurations`.** The names of the document ID, tenant ID and timestamp fields; the `github` page limit; and the fields of each repo entry (for example whether it holds a URL, or an owner and a name). `opex-web-api` defines them.
 
 ### Deferred
 1. Read preference for fan-out's reads (secondary preferred). Not needed at this scale.

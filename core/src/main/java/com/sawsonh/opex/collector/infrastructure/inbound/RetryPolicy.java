@@ -8,7 +8,12 @@ import java.time.Duration;
  */
 public record RetryPolicy(Duration baseDelay, Duration maxDelay, int maxAttempts) {
 
+  // @spec INB-RTY-001, INB-RTY-002
   public Duration delayFor(int attempt) {
-    throw new UnsupportedOperationException("not implemented");
+    if (attempt >= maxAttempts) {
+      return Duration.ZERO;
+    }
+    Duration delay = baseDelay.multipliedBy(1L << (attempt - 1));
+    return delay.compareTo(maxDelay) > 0 ? maxDelay : delay;
   }
 }

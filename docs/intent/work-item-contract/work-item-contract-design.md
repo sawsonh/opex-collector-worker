@@ -23,7 +23,7 @@ Three principles guide it, the same ones the aggregator applies to its own chann
 This component covers:
 
 - `asyncapi.yaml`;
-- the envelope and payload DTOs;
+- the envelope and payload classes;
 - parsing a message body into an ingest command or a categorised rejection;
 - writing ingest and aggregate work items as message bodies;
 - the tests that keep code and contract in sync.
@@ -82,7 +82,7 @@ General rules:
 
 `IngestMessageParser` has two steps, matching the dispatcher's flow:
 
-1. **`readEnvelope(body)`** returns an `IngestEnvelope` DTO, or a rejection with `ENVELOPE_UNPARSEABLE` (check 1 below). The dispatcher reads the raw `correlationId` and `tenantId` from the envelope to set up the correlation ID and logging context before validation.
+1. **`readEnvelope(body)`** returns an `IngestEnvelope`, the envelope's fields before validation, or a rejection with `ENVELOPE_UNPARSEABLE` (check 1 below). The dispatcher reads the raw `correlationId` and `tenantId` from the envelope to set up the correlation ID and logging context before validation.
 2. **`toCommand(envelope)`** returns exactly one of:
    - **`IngestCommand`**: `TenantId`, `Collector`, `Period` and the collector's target (for GitHub, a `Repo`). Domain types only, with no DTOs;
    - **`Rejection`**: a `RejectionCategory` and a short detail naming the field or rule that failed, never its value (checks 2–6).
@@ -122,7 +122,7 @@ The payload maps to a `Repo` holding the owner and name as given. Its source uni
 
 | Domain work item | Written by | Envelope |
 |---|---|---|
-| `IngestWorkItem` | Fan-out | `jobType` `ingest`; `correlationId` always present (fan-out creates one per item); `repoUrl` as configured by the tenant |
+| `IngestWorkItem` | Fan-out | `jobType` `ingest`; `correlationId` always present (fan-out creates one per item); `repoUrl` with the owner and name in the tenant's configured casing |
 | `AggregateWorkItem` | Ingest, after collection succeeds | `jobType` `aggregate`; the same tenant, collector, period and correlation ID as the ingest; `repoUrl` in the repo's canonical GitHub casing, as GitHub reports it |
 
 Every written body:

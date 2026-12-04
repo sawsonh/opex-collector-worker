@@ -7,16 +7,23 @@ import java.util.function.Supplier;
 /** Reads and checks the GitHub token on first use; remembers success, retries after failure. */
 public final class GitHubTokenSupplier implements Supplier<GitHubToken> {
 
-  private final SecretProvider secrets;
-  private final String secretName;
+  private final Supplier<GitHubToken> token;
 
   public GitHubTokenSupplier(SecretProvider secrets, String secretName) {
-    this.secrets = secrets;
-    this.secretName = secretName;
+    this.token = new Memoized<>(() -> read(secrets, secretName));
   }
 
   @Override
   public GitHubToken get() {
-    throw new UnsupportedOperationException("not implemented");
+    return token.get();
+  }
+
+  // @spec CFG-SEC-004
+  private static GitHubToken read(SecretProvider secrets, String secretName) {
+    String value = secrets.plaintext(secretName);
+    if (value == null || value.isBlank()) {
+      throw new ConfigurationException("the secret " + secretName + " is blank", null);
+    }
+    return new GitHubToken(value.trim());
   }
 }

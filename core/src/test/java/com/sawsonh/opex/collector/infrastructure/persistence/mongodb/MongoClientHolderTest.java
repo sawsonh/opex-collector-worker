@@ -7,8 +7,11 @@ import com.mongodb.MongoClientSettings;
 import com.mongodb.MongoCredential;
 import com.mongodb.client.MongoClient;
 import com.sawsonh.opex.collector.application.port.out.DataStoreUnavailableException;
+import com.sawsonh.opex.collector.domain.model.CorrelationId;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -108,12 +111,16 @@ class MongoClientHolderTest {
     assertThat(CollectionNames.TENANT_CONFIGURATIONS).isEqualTo("tenant_configurations");
   }
 
-  // @spec PER-ERR-001
+  // @spec PER-ERR-001, JOB-PORT-003
   @Test
   void anUnreachableStoreIsUnavailable() {
     MongoClientHolder holder = new MongoClientHolder(() -> SETTINGS);
     try {
       assertThatThrownBy(() -> new MongoDataStoreHealth(holder).checkHealth())
+          .isInstanceOf(DataStoreUnavailableException.class);
+      assertThatThrownBy(() ->
+              new MongoJobExecutionRepository(holder)
+                  .recordCollected(new CorrelationId(new UUID(0, 1)), Instant.EPOCH))
           .isInstanceOf(DataStoreUnavailableException.class);
     } finally {
       holder.client().close();

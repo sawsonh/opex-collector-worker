@@ -80,7 +80,7 @@ class GitHubPayloadParserTest {
     assertRejected(parseUrl(url));
   }
 
-  // @spec MSG-GH-004
+  // @spec MSG-GH-004, JOB-DOC-004
   @ParameterizedTest
   @ValueSource(
       strings = {
@@ -98,7 +98,7 @@ class GitHubPayloadParserTest {
     assertRejected(parseUrl("https://github.com/acme/widgets//"));
   }
 
-  // @spec MSG-GH-005
+  // @spec MSG-GH-005, JOB-DOC-004
   @CsvSource({
     "https://github.com/Acme/Widgets, Acme, Widgets, acme/widgets",
     "https://github.com/acme/widgets, acme, widgets, acme/widgets"

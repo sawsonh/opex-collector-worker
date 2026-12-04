@@ -92,7 +92,7 @@ Neither the entry point nor the dispatcher holds business logic. See **Architect
 | Data access | Storage-neutral repository ports, implemented in `infrastructure/persistence/mongodb/` with the MongoDB Java driver (sync), connecting to Atlas directly |
 | JSON | Jackson |
 | Logging | SLF4J API in `core`. Each host binds it (AWS: Logback with JSON output to stdout, collected by CloudWatch Logs). Work-item log lines carry `tenantId`, `correlationId` and `messageId` as structured fields through the logging context (MDC) |
-| AWS host libs (`aws` module only) | `aws-lambda-java-core`, `aws-lambda-java-events`; AWS SDK for Java v2, latest release (never v1): SQS, Secrets Manager |
+| AWS host libs (`aws` module only) | `aws-lambda-java-core`; AWS SDK for Java v2, latest release (never v1): SQS, Secrets Manager |
 | Tests | JUnit 5, AssertJ, Mockito; WireMock for external HTTP APIs |
 | Integration tests | Testcontainers: MongoDB for the persistence adapter in `core`; MiniStack for SQS/Secrets Manager in the `aws` module |
 | Architecture tests | ArchUnit (layer dependencies, MongoDB containment and vendor-neutral naming inside `core`) |
@@ -225,10 +225,10 @@ GitHub Actions runs every pipeline. Each run goes **Build → Test → Deploy �
 ./gradlew test              # unit tests only
 ./gradlew spotlessApply     # auto-format
 ./gradlew integrationTest   # Testcontainers tests with MongoDB and MiniStack (needs Docker)
-./gradlew :aws:lambdaZip    # deployment zip for the AWS host (placeholder task name)
+./gradlew :aws:lambdaZip    # deployment zip for the AWS host
 ```
 
-These commands are placeholders until the build is set up. Keep this section accurate as tasks are added.
+Keep this section accurate as tasks are added.
 
 ## Rules for agents
 

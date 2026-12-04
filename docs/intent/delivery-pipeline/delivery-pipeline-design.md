@@ -31,7 +31,7 @@ Workflow-level permissions are `contents: read`. Only the `deploy` job adds `id-
 
 `build-and-test` runs on `ubuntu-latest`, with a 20-minute timeout. One job holds both stages, so the zip it uploads is exactly the one that was tested.
 
-1. Check out; set up Temurin JDK 17; set up Gradle with its cache.
+1. Check out; set up Temurin JDK 17; set up Gradle with its basic cache.
 2. **Build:** `./gradlew build` compiles every module, runs the Spotless check, and runs unit, architecture and contract tests.
 3. **Test:** `./gradlew integrationTest` runs the Testcontainers tests (MongoDB and MiniStack) on the runner's Docker.
 4. `./gradlew :aws:lambdaZip` builds the deployment zip: the shaded JAR of the `aws` module and its dependencies.
@@ -76,6 +76,10 @@ Fork PRs get no OIDC token, so `pull-request.yml` runs `deploy` only when the PR
 
 The zip must stay below Lambda's 50 MB limit for a direct upload. The build fails if it's larger.
 
+## Testing
+
+`WorkflowsTest` in the `aws` module reads the workflow files and checks their structure: triggers, permissions, pinned actions, and the order and content of the deploy commands. It doesn't run them. The first deploy to QA is what proves they work. `:aws:lambdaZip` enforces its own size limit.
+
 ## Decisions & Alternatives
 
 | Decision | Chosen | Alternatives Considered | Rationale |
@@ -85,6 +89,7 @@ The zip must stay below Lambda's 50 MB limit for a direct upload. The build fail
 | Smoke test target | The new version by number | `$LATEST`; the `live` alias | Testing the exact version that will be promoted, before `live` points at it, means a bad version never runs a fan-out or a work item. |
 | Smoke test pass condition | No function error and `status` `UP` | Function error only | A failing health check already raises a function error; checking the status as well catches a handler that returned without running the check. |
 | Rollback | Manual alias update | A rollback workflow; automatic rollback | Nothing to roll back automatically: a failed version never becomes `live`. A rare manual rollback needs only one CLI call. |
+| Gradle cache | `setup-gradle`'s basic cache | Its default enhanced cache | The enhanced cache is proprietary, and for private repositories it's only a free preview. |
 | Actions pinned by commit SHA | Full SHA | Version tags | A tag can be moved to different code; a SHA can't. |
 | Concurrency on QA | Queue, keep the newest waiting run | Cancel the running deploy; per-PR environments | Cancelling mid-deploy could leave `$LATEST` updated without a version. Per-PR environments cost a function per PR. |
 | Direct zip upload | Upload the zip in the API call | Upload to S3 first | No bucket to provision while the zip is well under 50 MB. The size check makes the limit visible before it breaks a deploy. |

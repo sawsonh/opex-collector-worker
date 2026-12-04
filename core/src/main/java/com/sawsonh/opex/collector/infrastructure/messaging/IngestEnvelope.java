@@ -1,4 +1,4 @@
-package com.sawsonh.opex.collector.infrastructure.messaging.dto;
+package com.sawsonh.opex.collector.infrastructure.messaging;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.Optional;
@@ -18,11 +18,15 @@ public record IngestEnvelope(
 
   /** The raw {@code tenantId}, when it is a string. */
   public Optional<String> rawTenantId() {
-    throw new UnsupportedOperationException("not implemented");
+    return text(tenantId);
   }
 
   /** The raw {@code correlationId}, when it is a string. */
   public Optional<String> rawCorrelationId() {
-    throw new UnsupportedOperationException("not implemented");
+    return text(correlationId);
+  }
+
+  private static Optional<String> text(JsonNode node) {
+    return node != null && node.isTextual() ? Optional.of(node.textValue()) : Optional.empty();
   }
 }

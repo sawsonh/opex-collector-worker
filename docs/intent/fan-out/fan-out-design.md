@@ -17,7 +17,7 @@ It's stateless. Everything it needs is read fresh on each run: what's configured
 
 | Input | Port | What fan-out takes from it |
 |---|---|---|
-| Tenant source configuration | `SourceConfigRepository.configuredSourceUnits()` | Every `(tenant, collector, source unit, target)` that is configured, where the target is what the collector's payload needs (for GitHub, the repo URL as configured) |
+| Tenant source configuration | `SourceConfigRepository.configuredSourceUnits()` | Every `(tenant, collector, source unit, target)` that is configured, where the target is what the collector's payload needs (for GitHub, the repo in its configured casing) |
 | Collected ranges | `JobExecutionRepository.latestCollectedPeriodEnds(tenant, collector, sourceUnits)` | The latest collected `periodEnd` per source unit |
 | Today | Injected `Clock` (UTC) | The current UTC date at the start of the run |
 | Recovery window | `AppConfig` (per profile, 7 days) | How far back a range may start |

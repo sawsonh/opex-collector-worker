@@ -2,6 +2,7 @@ package com.sawsonh.opex.collector.application.execution;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -227,7 +228,7 @@ class RecordingCollectionHandlerTest {
           .isEqualTo(new Result.Failed<Void>(FailureCategory.UNEXPECTED));
       verify(jobExecutions).recordCollectionFailed(ID, NOW);
 
-      when(handler.collect(COMMAND)).thenReturn(Result.ok());
+      doReturn(Result.ok()).when(handler).collect(COMMAND);
       when(handler.aggregateWorkItem(COMMAND, ID)).thenThrow(new IllegalStateException("bug"));
       assertThat(recorder.handle(COMMAND, ID))
           .isEqualTo(new Result.Failed<Void>(FailureCategory.UNEXPECTED));

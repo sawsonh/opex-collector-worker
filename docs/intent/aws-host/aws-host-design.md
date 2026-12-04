@@ -111,7 +111,7 @@ A secret that is missing, binary-only, empty, not a JSON object where one is nee
 
 ## Wiring
 
-`AwsWiring` builds the whole graph once per execution environment, from `LambdaEntryPoint`'s static initialiser, so SnapStart captures it:
+`AwsWiring` builds the whole graph once per execution environment, from a static initialiser that `LambdaEntryPoint`'s constructor triggers during Lambda initialisation, so SnapStart captures it:
 
 1. `AppConfig.load(System.getenv())` (`CFG`).
 2. Read `OPEX_COLLECTOR_QUEUE_URL`, `OPEX_COLLECTOR_DLQ_URL`, `OPEX_AGGREGATOR_QUEUE_URL`, `OPEX_MONGODB_SECRET_NAME` and `OPEX_GITHUB_TOKEN_SECRET_NAME`. Missing or blank stops start-up with an error naming the variable.

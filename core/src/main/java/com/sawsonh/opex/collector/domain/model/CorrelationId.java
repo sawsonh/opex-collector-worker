@@ -8,6 +8,6 @@ public record CorrelationId(UUID value) {
   /** The canonical lowercase form. */
   @Override
   public String toString() {
-    throw new UnsupportedOperationException("not implemented");
+    return value.toString();
   }
 }
