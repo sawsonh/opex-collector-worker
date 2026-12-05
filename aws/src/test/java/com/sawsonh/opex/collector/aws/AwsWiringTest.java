@@ -9,15 +9,18 @@ import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import software.amazon.awssdk.services.sqs.model.SqsException;
 
 class AwsWiringTest {
 
@@ -25,6 +28,7 @@ class AwsWiringTest {
   HttpServer endpoint;
 
   final AtomicInteger requests = new AtomicInteger();
+  final AtomicReference<String> authorization = new AtomicReference<>();
 
   @BeforeEach
   void startEndpoint() throws Exception {
@@ -33,6 +37,7 @@ class AwsWiringTest {
         "/",
         exchange -> {
           requests.incrementAndGet();
+          authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
           exchange.sendResponseHeaders(500, -1);
           exchange.close();
         });
@@ -109,5 +114,22 @@ class AwsWiringTest {
     assertThat(wiring.leases()).isNotNull();
     assertThat(wiring.leases().apply("rh-1")).isNotNull();
     assertThat(requests).hasValue(0);
+  }
+
+  // @spec AWS-WIR-004
+  @Test
+  void clientsUseTheHostConfigAndTheDefaultCredentials() {
+    System.setProperty("aws.accessKeyId", "test-key-id");
+    System.setProperty("aws.secretAccessKey", "test");
+    try {
+      AwsWiring wiring = new AwsWiring(env(), hostConfig());
+      assertThatThrownBy(() -> wiring.leases().apply("rh-1").setRetryDelay(Duration.ZERO))
+          .isInstanceOf(SqsException.class);
+    } finally {
+      System.clearProperty("aws.accessKeyId");
+      System.clearProperty("aws.secretAccessKey");
+    }
+    assertThat(requests.get()).isPositive();
+    assertThat(authorization.get()).contains("Credential=test-key-id/").contains("/us-east-1/sqs/");
   }
 }
