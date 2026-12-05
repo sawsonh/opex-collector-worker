@@ -1,0 +1,15 @@
+<!-- @spec AWS-LOG-001 -->
+<configuration>
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+      <timeZone>UTC</timeZone>
+    </encoder>
+  </appender>
+
+  <logger name="software.amazon.awssdk" level="WARN"/>
+  <logger name="org.mongodb.driver" level="WARN"/>
+
+  <root level="INFO">
+    <appender-ref ref="STDOUT"/>
+  </root>
+</configuration>
