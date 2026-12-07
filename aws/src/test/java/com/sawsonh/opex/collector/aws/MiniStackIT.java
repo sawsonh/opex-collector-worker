@@ -105,11 +105,12 @@ class MiniStackIT {
     List<Message> all = new ArrayList<>();
     while (true) {
       List<Message> batch =
-          sqs.receiveMessage(b ->
-                  b.queueUrl(queueUrl)
-                      .maxNumberOfMessages(10)
-                      .waitTimeSeconds(1)
-                      .messageAttributeNames("All"))
+          sqs.receiveMessage(
+                  b ->
+                      b.queueUrl(queueUrl)
+                          .maxNumberOfMessages(10)
+                          .waitTimeSeconds(1)
+                          .messageAttributeNames("All"))
               .messages();
       if (batch.isEmpty()) {
         return all;
@@ -151,10 +152,11 @@ class MiniStackIT {
 
       assertThat(receiveAll(aggregator))
           .singleElement()
-          .satisfies(m -> {
-            assertThat(m.body()).isEqualTo(writer.write(aggregate(1)));
-            assertThat(m.messageAttributes()).isEmpty();
-          });
+          .satisfies(
+              m -> {
+                assertThat(m.body()).isEqualTo(writer.write(aggregate(1)));
+                assertThat(m.messageAttributes()).isEmpty();
+              });
       assertThat(receiveAll(collector))
           .singleElement()
           .satisfies(m -> assertThat(m.body()).isEqualTo(writer.write(ingest(1))));
@@ -262,20 +264,22 @@ class MiniStackIT {
 
       assertThat(receiveAll(dlq))
           .singleElement()
-          .satisfies(m -> {
-            assertThat(m.body()).isEqualTo(BODY);
-            assertThat(m.messageAttributes())
-                .containsOnlyKeys(
-                    "opex-rejection-reason",
-                    "opex-rejection-detail",
-                    "opex-correlation-id",
-                    "opex-source-message-id");
-            assertThat(attribute(m, "opex-rejection-reason")).isEqualTo("SOURCE_UNIT_NOT_FOUND");
-            assertThat(attribute(m, "opex-rejection-detail")).isEqualTo("repository not found");
-            assertThat(attribute(m, "opex-correlation-id"))
-                .isEqualTo("5f1d2c7e-3a9b-4e8f-9c61-2b7d0e4a8f13");
-            assertThat(attribute(m, "opex-source-message-id")).isEqualTo("m-1");
-          });
+          .satisfies(
+              m -> {
+                assertThat(m.body()).isEqualTo(BODY);
+                assertThat(m.messageAttributes())
+                    .containsOnlyKeys(
+                        "opex-rejection-reason",
+                        "opex-rejection-detail",
+                        "opex-correlation-id",
+                        "opex-source-message-id");
+                assertThat(attribute(m, "opex-rejection-reason"))
+                    .isEqualTo("SOURCE_UNIT_NOT_FOUND");
+                assertThat(attribute(m, "opex-rejection-detail")).isEqualTo("repository not found");
+                assertThat(attribute(m, "opex-correlation-id"))
+                    .isEqualTo("5f1d2c7e-3a9b-4e8f-9c61-2b7d0e4a8f13");
+                assertThat(attribute(m, "opex-source-message-id")).isEqualTo("m-1");
+              });
     }
 
     // @spec AWS-WI-005
@@ -288,24 +292,26 @@ class MiniStackIT {
 
       assertThat(receiveAll(dlq))
           .singleElement()
-          .satisfies(m -> {
-            assertThat(m.body()).isEqualTo("not json");
-            assertThat(m.messageAttributes())
-                .containsOnlyKeys("opex-rejection-reason", "opex-source-message-id");
-            assertThat(attribute(m, "opex-rejection-reason")).isEqualTo(category.name());
-          });
+          .satisfies(
+              m -> {
+                assertThat(m.body()).isEqualTo("not json");
+                assertThat(m.messageAttributes())
+                    .containsOnlyKeys("opex-rejection-reason", "opex-source-message-id");
+                assertThat(attribute(m, "opex-rejection-reason")).isEqualTo(category.name());
+              });
     }
 
     // @spec AWS-WI-006
     @Test
     void throwsWhenTheSendFails() {
       String missing = newQueue().replaceAll("q-[^/]+$", "missing-" + UUID.randomUUID());
-      assertThatThrownBy(() ->
-              new SqsDeadLetterSender(sqs, missing)
-                  .send(
-                      BODY,
-                      "m-3",
-                      new WorkItemOutcome.Rejected(RejectionCategory.values()[0], null, null)))
+      assertThatThrownBy(
+              () ->
+                  new SqsDeadLetterSender(sqs, missing)
+                      .send(
+                          BODY,
+                          "m-3",
+                          new WorkItemOutcome.Rejected(RejectionCategory.values()[0], null, null)))
           .isInstanceOf(RuntimeException.class);
     }
   }

@@ -126,26 +126,29 @@ public final class FanOutService implements FanOutUseCase {
     LocalDate yesterday = today.minusDays(1);
     LocalDate windowStart = today.minusDays(recoveryWindowDays);
     List<IngestWorkItem> items = new ArrayList<>();
-    collectors.forEach((collector, units) -> {
-      Map<SourceUnit, LocalDate> collected =
-          jobExecutions.latestCollectedPeriodEnds(tenant, collector, Set.copyOf(units.keySet()));
-      units.forEach((unit, target) -> {
-        LocalDate latestEnd = collected.get(unit);
-        LocalDate start =
-            latestEnd == null || latestEnd.plusDays(1).isBefore(windowStart)
-                ? windowStart
-                : latestEnd.plusDays(1);
-        if (!start.isAfter(yesterday)) {
-          items.add(
-              new IngestWorkItem(
-                  tenant,
-                  collector,
-                  new Period(start, yesterday),
-                  target,
-                  new CorrelationId(correlationIds.get())));
-        }
-      });
-    });
+    collectors.forEach(
+        (collector, units) -> {
+          Map<SourceUnit, LocalDate> collected =
+              jobExecutions.latestCollectedPeriodEnds(
+                  tenant, collector, Set.copyOf(units.keySet()));
+          units.forEach(
+              (unit, target) -> {
+                LocalDate latestEnd = collected.get(unit);
+                LocalDate start =
+                    latestEnd == null || latestEnd.plusDays(1).isBefore(windowStart)
+                        ? windowStart
+                        : latestEnd.plusDays(1);
+                if (!start.isAfter(yesterday)) {
+                  items.add(
+                      new IngestWorkItem(
+                          tenant,
+                          collector,
+                          new Period(start, yesterday),
+                          target,
+                          new CorrelationId(correlationIds.get())));
+                }
+              });
+        });
     return items;
   }
 

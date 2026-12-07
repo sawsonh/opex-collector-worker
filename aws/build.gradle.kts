@@ -55,4 +55,5 @@ val lambdaZip by tasks.registering(Zip::class) {
 tasks.withType<Test>().configureEach {
   // The pipeline checks read the GitHub Actions workflows at the repo root.
   systemProperty("opex.workflows", rootProject.file(".github/workflows").absolutePath)
+  systemProperty("opex.root", rootProject.projectDir.absolutePath)
 }

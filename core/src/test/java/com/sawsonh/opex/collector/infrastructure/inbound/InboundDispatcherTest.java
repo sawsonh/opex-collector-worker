@@ -180,10 +180,11 @@ class InboundDispatcherTest {
     void setsTheLoggingContextForTheHandler() {
       Map<String, String> seen = new HashMap<>();
       when(handler.handle(any(), any()))
-          .thenAnswer(invocation -> {
-            seen.putAll(MDC.getCopyOfContextMap());
-            return Result.ok();
-          });
+          .thenAnswer(
+              invocation -> {
+                seen.putAll(MDC.getCopyOfContextMap());
+                return Result.ok();
+              });
 
       dispatch(body(n -> {}));
 
@@ -231,9 +232,10 @@ class InboundDispatcherTest {
       dispatch(body(n -> {}));
       verify(handler)
           .handle(
-              org.mockito.ArgumentMatchers.argThat((IngestCommand c) ->
-                  c.collector() == Collector.GITHUB
-                      && c.target().equals(new Repo("Acme", "Widgets"))),
+              org.mockito.ArgumentMatchers.argThat(
+                  (IngestCommand c) ->
+                      c.collector() == Collector.GITHUB
+                          && c.target().equals(new Repo("Acme", "Widgets"))),
               org.mockito.ArgumentMatchers.eq(new CorrelationId(UUID.fromString(CORRELATION))));
     }
 
@@ -289,10 +291,11 @@ class InboundDispatcherTest {
     CorrelationId resolvedFor(String body) {
       List<CorrelationId> seen = new ArrayList<>();
       when(handler.handle(any(), any()))
-          .thenAnswer(invocation -> {
-            seen.add(invocation.getArgument(1));
-            return Result.ok();
-          });
+          .thenAnswer(
+              invocation -> {
+                seen.add(invocation.getArgument(1));
+                return Result.ok();
+              });
       dispatch(body);
       assertThat(seen).hasSize(1);
       return seen.get(0);

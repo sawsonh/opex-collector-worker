@@ -486,9 +486,10 @@ class GitHubGraphQlClientTest {
       client().mergedOn(REPO, DAY);
       String logged = logs.everything();
       assertThat(logs.events())
-          .anyMatch(e ->
-              e.getFormattedMessage().contains("search")
-                  && e.getFormattedMessage().contains("200"));
+          .anyMatch(
+              e ->
+                  e.getFormattedMessage().contains("search")
+                      && e.getFormattedMessage().contains("200"));
       assertThat(logged)
           .doesNotContain(TOKEN)
           .doesNotContain("is:merged")

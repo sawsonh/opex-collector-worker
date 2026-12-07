@@ -77,10 +77,11 @@ public final class SettingsFile {
   private void flatten(String prefix, JsonNode node) {
     if (node.isObject()) {
       node.properties()
-          .forEach(field ->
-              flatten(
-                  prefix.isEmpty() ? field.getKey() : prefix + "." + field.getKey(),
-                  field.getValue()));
+          .forEach(
+              field ->
+                  flatten(
+                      prefix.isEmpty() ? field.getKey() : prefix + "." + field.getKey(),
+                      field.getValue()));
     } else if (!prefix.isEmpty()) {
       values.put(prefix, node);
     } else if (!node.isMissingNode() && !node.isNull()) {

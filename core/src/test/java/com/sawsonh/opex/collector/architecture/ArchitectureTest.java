@@ -204,10 +204,11 @@ class ArchitectureTest {
             .filter(target -> adapterOf(target) != null && ADAPTERS.contains(adapterOf(target)))
             .filter(target -> !adapterOf(target).equals(from))
             .filter(target -> !allowed(from, target))
-            .forEach(target ->
-                events.add(
-                    SimpleConditionEvent.violated(
-                        source, source.getName() + " depends on " + target.getName())));
+            .forEach(
+                target ->
+                    events.add(
+                        SimpleConditionEvent.violated(
+                            source, source.getName() + " depends on " + target.getName())));
       }
     };
   }
@@ -224,10 +225,11 @@ class ArchitectureTest {
       public void check(JavaClass javaClass, ConditionEvents events) {
         VENDOR_TOKENS.stream()
             .filter(token -> javaClass.getSimpleName().contains(token))
-            .forEach(token ->
-                events.add(
-                    SimpleConditionEvent.violated(
-                        javaClass, javaClass.getName() + " contains " + token)));
+            .forEach(
+                token ->
+                    events.add(
+                        SimpleConditionEvent.violated(
+                            javaClass, javaClass.getName() + " contains " + token)));
       }
     };
   }
@@ -243,10 +245,11 @@ class ArchitectureTest {
         dto.getDirectDependenciesToSelf().stream()
             .map(dependency -> dependency.getOriginClass())
             .filter(outside)
-            .forEach(origin ->
-                events.add(
-                    SimpleConditionEvent.violated(
-                        dto, origin.getName() + " uses " + dto.getName())));
+            .forEach(
+                origin ->
+                    events.add(
+                        SimpleConditionEvent.violated(
+                            dto, origin.getName() + " uses " + dto.getName())));
       }
     };
   }

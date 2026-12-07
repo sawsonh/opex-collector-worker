@@ -31,22 +31,23 @@ public final class MongoGitHubPullRequestRepository implements GitHubPullRequest
   public void replaceRange(TenantId tenant, SourceUnit repo, Period period, List<PullRequest> prs) {
     List<Document> documents =
         prs.stream().map(pr -> PullRequestDocuments.toDocument(tenant, repo, pr)).toList();
-    MongoErrors.translating(() -> {
-      MongoCollection<Document> collection =
-          holder.database().getCollection(CollectionNames.RAW_GITHUB_PRS);
-      collection.deleteMany(
-          Filters.and(
-              Filters.eq("meta.tenantId", new ObjectId(tenant.value())),
-              Filters.eq("meta.repo", repo.key()),
-              Filters.gte("mergedAt", startOf(period.start())),
-              Filters.lt("mergedAt", startOf(period.end().plusDays(1)))));
-      for (int from = 0; from < documents.size(); from += BATCH_SIZE) {
-        collection.insertMany(
-            documents.subList(from, Math.min(from + BATCH_SIZE, documents.size())),
-            new InsertManyOptions().ordered(false));
-      }
-      return null;
-    });
+    MongoErrors.translating(
+        () -> {
+          MongoCollection<Document> collection =
+              holder.database().getCollection(CollectionNames.RAW_GITHUB_PRS);
+          collection.deleteMany(
+              Filters.and(
+                  Filters.eq("meta.tenantId", new ObjectId(tenant.value())),
+                  Filters.eq("meta.repo", repo.key()),
+                  Filters.gte("mergedAt", startOf(period.start())),
+                  Filters.lt("mergedAt", startOf(period.end().plusDays(1)))));
+          for (int from = 0; from < documents.size(); from += BATCH_SIZE) {
+            collection.insertMany(
+                documents.subList(from, Math.min(from + BATCH_SIZE, documents.size())),
+                new InsertManyOptions().ordered(false));
+          }
+          return null;
+        });
   }
 
   private static Date startOf(LocalDate day) {

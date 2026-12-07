@@ -222,10 +222,11 @@ class LambdaEntryPointTest {
     void logsTheRequestIdAndKindBeforeDispatchingAWorkItem() throws Exception {
       List<Integer> linesAtDispatch = new ArrayList<>();
       when(dispatcher.workItem(any()))
-          .thenAnswer(call -> {
-            linesAtDispatch.add(requestLines().size());
-            return new WorkItemOutcome.Succeeded();
-          });
+          .thenAnswer(
+              call -> {
+                linesAtDispatch.add(requestLines().size());
+                return new WorkItemOutcome.Succeeded();
+              });
       invoke(sqsEvent(record("m-1", "1")));
       assertThat(linesAtDispatch).containsExactly(1);
       assertThat(requestLines()).singleElement().satisfies(l -> assertKind(l, "sqs"));
@@ -252,10 +253,11 @@ class LambdaEntryPointTest {
     void logsTheRequestIdAndKindBeforeAHealthCheck() throws Exception {
       List<Integer> linesAtDispatch = new ArrayList<>();
       when(dispatcher.healthCheck())
-          .thenAnswer(call -> {
-            linesAtDispatch.add(requestLines().size());
-            return new HealthReport("UP", Map.of());
-          });
+          .thenAnswer(
+              call -> {
+                linesAtDispatch.add(requestLines().size());
+                return new HealthReport("UP", Map.of());
+              });
       invoke("{\"mode\": \"health-check\"}");
       assertThat(linesAtDispatch).containsExactly(1);
       assertThat(requestLines()).singleElement().satisfies(l -> assertKind(l, "health-check"));

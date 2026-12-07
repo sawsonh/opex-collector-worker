@@ -30,16 +30,17 @@ public final class MongoSourceConfigRepository implements SourceConfigRepository
   // @spec PER-CFG-001, PER-CFG-002, PER-CFG-003
   @Override
   public List<ConfiguredSourceUnit> configuredSourceUnits() {
-    return MongoErrors.translating(() -> {
-      List<ConfiguredSourceUnit> units = new ArrayList<>();
-      holder
-          .database()
-          .getCollection(CollectionNames.TENANT_CONFIGURATIONS)
-          .find()
-          .projection(Projections.include("tenantId", "github.items"))
-          .forEach(config -> addGitHubRepos(config, units));
-      return units;
-    });
+    return MongoErrors.translating(
+        () -> {
+          List<ConfiguredSourceUnit> units = new ArrayList<>();
+          holder
+              .database()
+              .getCollection(CollectionNames.TENANT_CONFIGURATIONS)
+              .find()
+              .projection(Projections.include("tenantId", "github.items"))
+              .forEach(config -> addGitHubRepos(config, units));
+          return units;
+        });
   }
 
   // @spec PER-CFG-004

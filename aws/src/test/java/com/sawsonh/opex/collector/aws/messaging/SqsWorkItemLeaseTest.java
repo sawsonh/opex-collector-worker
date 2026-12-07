@@ -59,11 +59,12 @@ class SqsWorkItemLeaseTest {
     new SqsWorkItemLease(sqs, QUEUE, "rh-1").setRetryDelay(delay);
     assertThat(sqs.changes)
         .singleElement()
-        .satisfies(r -> {
-          assertThat(r.queueUrl()).isEqualTo(QUEUE);
-          assertThat(r.receiptHandle()).isEqualTo("rh-1");
-          assertThat(r.visibilityTimeout()).isEqualTo(seconds);
-        });
+        .satisfies(
+            r -> {
+              assertThat(r.queueUrl()).isEqualTo(QUEUE);
+              assertThat(r.receiptHandle()).isEqualTo("rh-1");
+              assertThat(r.visibilityTimeout()).isEqualTo(seconds);
+            });
   }
 
   // @spec AWS-LEASE-001

@@ -99,11 +99,12 @@ class IngestMessageParserTest {
     @Test
     void exposesTheRawTenantAndCorrelationIdsBeforeValidation() {
       String body =
-          body(n -> {
-            n.put("tenantId", "6B0480D6E2F81B78584BC4D6");
-            n.put("correlationId", "not-a-uuid");
-            n.put("jobType", "aggregate");
-          });
+          body(
+              n -> {
+                n.put("tenantId", "6B0480D6E2F81B78584BC4D6");
+                n.put("correlationId", "not-a-uuid");
+                n.put("jobType", "aggregate");
+              });
       IngestEnvelope envelope =
           ((ParseResult.Parsed<IngestEnvelope>) parser.readEnvelope(body)).value();
       assertThat(envelope.rawTenantId()).contains("6B0480D6E2F81B78584BC4D6");
@@ -129,12 +130,13 @@ class IngestMessageParserTest {
     @Test
     void ignoresUnknownFieldsInTheEnvelopeAndThePayload() {
       String body =
-          body(n -> {
-            n.put("priority", "high");
-            n.put(
-                "payloadString",
-                "{\"repoUrl\": \"https://github.com/Acme/Widgets\", \"branch\": \"main\"}");
-          });
+          body(
+              n -> {
+                n.put("priority", "high");
+                n.put(
+                    "payloadString",
+                    "{\"repoUrl\": \"https://github.com/Acme/Widgets\", \"branch\": \"main\"}");
+              });
       assertThat(command(parse(body)).target()).isEqualTo(new Repo("Acme", "Widgets"));
     }
 
@@ -229,10 +231,11 @@ class IngestMessageParserTest {
     @Test
     void rejectsAPeriodEndingBeforeItStarts() {
       assertRejected(
-          body(n -> {
-            n.put("periodStart", "2026-11-23");
-            n.put("periodEnd", "2026-11-22");
-          }),
+          body(
+              n -> {
+                n.put("periodStart", "2026-11-23");
+                n.put("periodEnd", "2026-11-22");
+              }),
           INVALID_PERIOD);
     }
 
@@ -241,10 +244,11 @@ class IngestMessageParserTest {
     @ValueSource(strings = {"2026-11-24", "2026-11-25"})
     void rejectsAPeriodEndingTodayOrLater(String periodEnd) {
       assertRejected(
-          body(n -> {
-            n.put("periodStart", "2026-11-23");
-            n.put("periodEnd", periodEnd);
-          }),
+          body(
+              n -> {
+                n.put("periodStart", "2026-11-23");
+                n.put("periodEnd", periodEnd);
+              }),
           INVALID_PERIOD);
     }
 
@@ -252,10 +256,11 @@ class IngestMessageParserTest {
     @Test
     void acceptsAPeriodOfExactlyTheRecoveryWindow() {
       String body =
-          body(n -> {
-            n.put("periodStart", "2026-11-17");
-            n.put("periodEnd", "2026-11-23");
-          });
+          body(
+              n -> {
+                n.put("periodStart", "2026-11-17");
+                n.put("periodEnd", "2026-11-23");
+              });
       assertThat(command(parse(body)).period().days()).isEqualTo(7);
     }
 
@@ -263,10 +268,11 @@ class IngestMessageParserTest {
     @Test
     void rejectsAPeriodLongerThanTheRecoveryWindow() {
       assertRejected(
-          body(n -> {
-            n.put("periodStart", "2026-11-16");
-            n.put("periodEnd", "2026-11-23");
-          }),
+          body(
+              n -> {
+                n.put("periodStart", "2026-11-16");
+                n.put("periodEnd", "2026-11-23");
+              }),
           INVALID_PERIOD);
     }
 
@@ -297,28 +303,32 @@ class IngestMessageParserTest {
     @Test
     void decidesTheCategoryByTheFirstFailingCheck() {
       assertRejected(
-          body(n -> {
-            n.put("tenantId", "bad");
-            n.put("jobType", "aggregate");
-          }),
+          body(
+              n -> {
+                n.put("tenantId", "bad");
+                n.put("jobType", "aggregate");
+              }),
           INVALID_TENANT);
       assertRejected(
-          body(n -> {
-            n.put("jobType", "aggregate");
-            n.put("collector", "jira");
-          }),
+          body(
+              n -> {
+                n.put("jobType", "aggregate");
+                n.put("collector", "jira");
+              }),
           WRONG_JOB_TYPE);
       assertRejected(
-          body(n -> {
-            n.put("collector", "jira");
-            n.put("periodEnd", "bad");
-          }),
+          body(
+              n -> {
+                n.put("collector", "jira");
+                n.put("periodEnd", "bad");
+              }),
           UNKNOWN_COLLECTOR);
       assertRejected(
-          body(n -> {
-            n.put("periodEnd", "bad");
-            n.put("payloadString", "bad");
-          }),
+          body(
+              n -> {
+                n.put("periodEnd", "bad");
+                n.put("payloadString", "bad");
+              }),
           INVALID_PERIOD);
     }
 

@@ -292,9 +292,10 @@ class FanOutServiceTest {
       fanOut().run();
       assertThat(published).extracting(WorkItem::tenant).containsExactly(BETA);
       assertThat(logs.at(Level.ERROR))
-          .anyMatch(e ->
-              e.getFormattedMessage().contains(ALPHA.value())
-                  || ALPHA.value().equals(e.getMDCPropertyMap().get("tenantId")));
+          .anyMatch(
+              e ->
+                  e.getFormattedMessage().contains(ALPHA.value())
+                      || ALPHA.value().equals(e.getMDCPropertyMap().get("tenantId")));
     }
 
     // @spec FAN-ERR-003

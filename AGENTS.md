@@ -85,7 +85,7 @@ Neither the entry point nor the dispatcher holds business logic. See **Architect
 | Area | Choice |
 |---|---|
 | Language | Java 17 (Lambda `java17` runtime) |
-| Build | Gradle with Kotlin DSL, using the wrapper (`./gradlew`); multi-module: `core`, `aws` |
+| Build | Gradle with Kotlin DSL, using the wrapper (`./gradlew`); multi-module: `core`, `aws`. The Gradle daemon runs on Temurin JDK 17 everywhere (`gradle/gradle-daemon-jvm.properties`; Gradle downloads it if missing), so local and CI builds format and test identically |
 | Packaging | One deployment artifact per host. AWS: a zip with a shaded JAR (zip, not a container image, so SnapStart works) |
 | Base package | `com.sawsonh.opex.collector` |
 | Secrets | Read through the `SecretProvider` interface. AWS host: AWS Secrets Manager holds the GitHub token (one shared PAT for all tenants, stored as plaintext, secret named by `OPEX_GITHUB_TOKEN_SECRET_NAME`), `opex/<env>/shared/mongodb` (a key-value secret with `mongodb-uri`, `mongodb-user`, `mongodb-pass` and `mongodb-database`: the environment's Atlas connection string, database user and database name, one secret shared by every opex service that uses Atlas; `<env>` is `local`, `qa` or `prod`) and future source credentials |
@@ -97,7 +97,7 @@ Neither the entry point nor the dispatcher holds business logic. See **Architect
 | Integration tests | Testcontainers: MongoDB for the persistence adapter in `core`; MiniStack for SQS/Secrets Manager in the `aws` module |
 | Architecture tests | ArchUnit (layer dependencies, MongoDB containment and vendor-neutral naming inside `core`) |
 | Dependency injection | Constructor injection, wired by hand in the composition roots (no Spring) |
-| Formatting | Spotless with google-java-format |
+| Formatting | Spotless with google-java-format 1.28.0 (pinned; the last version that runs on JDK 17) |
 | Infra as code | None in this repo. `opex-infra-cdk` provisions all cloud resources with CDK, including the IAM roles GitHub Actions assumes |
 | CI/CD | GitHub Actions in `.github/workflows/`: Build → Test → Deploy → Smoke Test → Promote. PR commits → QA; commits to `main` → PROD |
 

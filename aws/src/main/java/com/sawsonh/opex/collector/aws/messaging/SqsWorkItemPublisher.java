@@ -62,12 +62,13 @@ public final class SqsWorkItemPublisher implements WorkItemPublisher {
       byQueue.computeIfAbsent(queueUrl(item), url -> new ArrayList<>()).add(item);
     }
     List<WorkItem> failed = new ArrayList<>();
-    byQueue.forEach((queueUrl, queued) -> {
-      for (int from = 0; from < queued.size(); from += BATCH_SIZE) {
-        int to = Math.min(from + BATCH_SIZE, queued.size());
-        failed.addAll(sendBatch(queueUrl, queued.subList(from, to)));
-      }
-    });
+    byQueue.forEach(
+        (queueUrl, queued) -> {
+          for (int from = 0; from < queued.size(); from += BATCH_SIZE) {
+            int to = Math.min(from + BATCH_SIZE, queued.size());
+            failed.addAll(sendBatch(queueUrl, queued.subList(from, to)));
+          }
+        });
     return failed;
   }
 

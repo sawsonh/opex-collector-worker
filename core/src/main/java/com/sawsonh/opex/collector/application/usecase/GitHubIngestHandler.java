@@ -54,26 +54,27 @@ public final class GitHubIngestHandler implements CollectionHandler {
   @Override
   public Result<Void> collect(IngestCommand command) {
     resolved.clear();
-    return attempt(() -> {
-      Result<Repo> resolution = resolve(command);
-      if (resolution instanceof Result.Rejected<Repo> rejected) {
-        return new Result.Rejected<>(rejected.category(), rejected.detail());
-      }
-      Repo repo = (Repo) command.target();
-      List<PullRequest> prs = new ArrayList<>();
-      for (LocalDate day = command.period().start();
-          !day.isAfter(command.period().end());
-          day = day.plusDays(1)) {
-        for (GitHubPullRequest pr : source.mergedOn(repo, day)) {
-          if (command.period().contains(pr.mergedAt())) {
-            prs.add(curate(command, pr));
+    return attempt(
+        () -> {
+          Result<Repo> resolution = resolve(command);
+          if (resolution instanceof Result.Rejected<Repo> rejected) {
+            return new Result.Rejected<>(rejected.category(), rejected.detail());
           }
-        }
-      }
-      repository.replaceRange(command.tenant(), repo.sourceUnit(), command.period(), prs);
-      resolved.put(command, ((Result.Ok<Repo>) resolution).value());
-      return Result.ok();
-    });
+          Repo repo = (Repo) command.target();
+          List<PullRequest> prs = new ArrayList<>();
+          for (LocalDate day = command.period().start();
+              !day.isAfter(command.period().end());
+              day = day.plusDays(1)) {
+            for (GitHubPullRequest pr : source.mergedOn(repo, day)) {
+              if (command.period().contains(pr.mergedAt())) {
+                prs.add(curate(command, pr));
+              }
+            }
+          }
+          repository.replaceRange(command.tenant(), repo.sourceUnit(), command.period(), prs);
+          resolved.put(command, ((Result.Ok<Repo>) resolution).value());
+          return Result.ok();
+        });
   }
 
   // @spec GHI-HO-001, GHI-HO-002, GHI-HO-003
@@ -81,19 +82,20 @@ public final class GitHubIngestHandler implements CollectionHandler {
   public Result<AggregateWorkItem> aggregateWorkItem(
       IngestCommand command, CorrelationId correlationId) {
     Repo known = resolved.remove(command);
-    return attempt(() -> {
-      Result<Repo> resolution = known == null ? resolve(command) : Result.ok(known);
-      if (resolution instanceof Result.Rejected<Repo> rejected) {
-        return new Result.Rejected<>(rejected.category(), rejected.detail());
-      }
-      return Result.ok(
-          new AggregateWorkItem(
-              command.tenant(),
-              command.collector(),
-              command.period(),
-              ((Result.Ok<Repo>) resolution).value(),
-              correlationId));
-    });
+    return attempt(
+        () -> {
+          Result<Repo> resolution = known == null ? resolve(command) : Result.ok(known);
+          if (resolution instanceof Result.Rejected<Repo> rejected) {
+            return new Result.Rejected<>(rejected.category(), rejected.detail());
+          }
+          return Result.ok(
+              new AggregateWorkItem(
+                  command.tenant(),
+                  command.collector(),
+                  command.period(),
+                  ((Result.Ok<Repo>) resolution).value(),
+                  correlationId));
+        });
   }
 
   /** The repo in its canonical casing, or a rejection. Starts the work item's GitHub budget. */

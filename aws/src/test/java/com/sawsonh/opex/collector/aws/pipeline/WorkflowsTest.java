@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Nested;
@@ -27,6 +28,7 @@ class WorkflowsTest {
 
   static final ObjectMapper YAML = new ObjectMapper(new YAMLFactory());
   static final Path DIR = Path.of(System.getProperty("opex.workflows", ".github/workflows"));
+  static final Path ROOT = Path.of(System.getProperty("opex.root", "."));
   static final String PULL_REQUEST = "pull-request.yml";
   static final String MAIN = "main.yml";
   static final String DEPLOY = "deploy-aws-lambda.yml";
@@ -66,11 +68,12 @@ class WorkflowsTest {
   static List<JsonNode> stepsUsing(JsonNode job, String action) {
     List<JsonNode> steps = new ArrayList<>();
     job.path("steps")
-        .forEach(step -> {
-          if (step.path("uses").asText().startsWith(action + "@")) {
-            steps.add(step);
-          }
-        });
+        .forEach(
+            step -> {
+              if (step.path("uses").asText().startsWith(action + "@")) {
+                steps.add(step);
+              }
+            });
     return steps;
   }
 
@@ -159,14 +162,15 @@ class WorkflowsTest {
       assertThat(root.path("permissions")).isEqualTo(YAML.valueToTree(Map.of("contents", "read")));
       root.path("jobs")
           .fields()
-          .forEachRemaining(job -> {
-            String idToken = job.getValue().path("permissions").path("id-token").asText();
-            if (job.getKey().equals("deploy")) {
-              assertThat(idToken).as(file + " deploy id-token").isEqualTo("write");
-            } else {
-              assertThat(idToken).as(file + " " + job.getKey() + " id-token").isEmpty();
-            }
-          });
+          .forEachRemaining(
+              job -> {
+                String idToken = job.getValue().path("permissions").path("id-token").asText();
+                if (job.getKey().equals("deploy")) {
+                  assertThat(idToken).as(file + " deploy id-token").isEqualTo("write");
+                } else {
+                  assertThat(idToken).as(file + " " + job.getKey() + " id-token").isEmpty();
+                }
+              });
     }
 
     // @spec CI-WF-005
@@ -214,16 +218,51 @@ class WorkflowsTest {
     void uploadsTheZipOnSuccessAndTheReportsOnFailure(String file) throws IOException {
       List<JsonNode> uploads = stepsUsing(job(file, "build-and-test"), "actions/upload-artifact");
       assertThat(uploads)
-          .anySatisfy(s -> {
-            assertThat(s.path("if").asText()).contains("success()");
-            assertThat(s.path("with").path("path").asText())
-                .contains("aws/build/distributions/opex-collector-worker-aws.zip");
-          });
+          .anySatisfy(
+              s -> {
+                assertThat(s.path("if").asText()).contains("success()");
+                assertThat(s.path("with").path("path").asText())
+                    .contains("aws/build/distributions/opex-collector-worker-aws.zip");
+              });
       assertThat(uploads)
-          .anySatisfy(s -> {
-            assertThat(s.path("if").asText()).contains("failure()");
-            assertThat(s.path("with").path("path").asText()).contains("build/reports/tests");
-          });
+          .anySatisfy(
+              s -> {
+                assertThat(s.path("if").asText()).contains("failure()");
+                assertThat(s.path("with").path("path").asText()).contains("build/reports/tests");
+              });
+    }
+
+    // @spec CI-BT-005
+    @Test
+    void runsGradleOnTemurin17EverywhereAndProvisionsIt() throws IOException {
+      Properties daemon = new Properties();
+      try (var in = Files.newInputStream(ROOT.resolve("gradle/gradle-daemon-jvm.properties"))) {
+        daemon.load(in);
+      }
+      assertThat(daemon.getProperty("toolchainVersion")).isEqualTo("17");
+      assertThat(daemon.getProperty("toolchainVendor")).isEqualTo("ADOPTIUM");
+      for (String platform :
+          List.of(
+              "LINUX.X86_64",
+              "LINUX.AARCH64",
+              "MAC_OS.X86_64",
+              "MAC_OS.AARCH64",
+              "WINDOWS.X86_64")) {
+        assertThat(daemon.getProperty("toolchainUrl." + platform))
+            .as(platform)
+            .startsWith("https://");
+      }
+      // Tests run on the daemon's JDK, so this proves the setting took effect.
+      assertThat(Runtime.version().feature()).isEqualTo(17);
+    }
+
+    // @spec CI-BT-006
+    @Test
+    void pinsGoogleJavaFormat() throws IOException {
+      String build = Files.readString(ROOT.resolve("build.gradle.kts"), StandardCharsets.UTF_8);
+      assertThat(build)
+          .contains("googleJavaFormat(\"1.28.0\")")
+          .doesNotContain("googleJavaFormat()");
     }
 
     // @spec CI-BT-003

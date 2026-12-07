@@ -18,7 +18,9 @@ subprojects {
 
   extensions.configure<com.diffplug.gradle.spotless.SpotlessExtension> {
     java {
-      googleJavaFormat()
+      // Pinned: 1.28.0 is the last version that runs on JDK 17, the daemon's JDK
+      // (gradle/gradle-daemon-jvm.properties). Spotless's default would follow the running JDK.
+      googleJavaFormat("1.28.0")
       target("src/**/*.java")
     }
   }

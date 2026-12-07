@@ -71,9 +71,10 @@ class MongoWritesTest {
                 Set.of()));
     PullRequest pr = MongoPersistenceIT.fixturePr();
 
-    assertThatThrownBy(() ->
-            new MongoGitHubPullRequestRepository(holder)
-                .replaceRange(TENANT, REPO, DAY, List.of(pr)))
+    assertThatThrownBy(
+            () ->
+                new MongoGitHubPullRequestRepository(holder)
+                    .replaceRange(TENANT, REPO, DAY, List.of(pr)))
         .isInstanceOf(RuntimeException.class);
 
     InOrder order = inOrder(collection);

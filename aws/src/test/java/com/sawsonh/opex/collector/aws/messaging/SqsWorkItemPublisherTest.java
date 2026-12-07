@@ -120,12 +120,13 @@ class SqsWorkItemPublisherTest {
       publisher.publish(aggregate(1));
       assertThat(sqs.sends)
           .singleElement()
-          .satisfies(r -> {
-            assertThat(r.queueUrl()).isEqualTo(AGGREGATOR);
-            assertThat(r.messageBody()).isEqualTo(writer.write(aggregate(1)));
-            assertThat(r.messageAttributes()).isEmpty();
-            assertThat(r.delaySeconds()).isNull();
-          });
+          .satisfies(
+              r -> {
+                assertThat(r.queueUrl()).isEqualTo(AGGREGATOR);
+                assertThat(r.messageBody()).isEqualTo(writer.write(aggregate(1)));
+                assertThat(r.messageAttributes()).isEmpty();
+                assertThat(r.delaySeconds()).isNull();
+              });
     }
 
     // @spec AWS-PUB-001, AWS-PUB-002
@@ -171,10 +172,11 @@ class SqsWorkItemPublisherTest {
             .containsExactlyElementsOf(
                 IntStream.range(0, batch.entries().size()).mapToObj(String::valueOf).toList());
         assertThat(batch.entries())
-            .allSatisfy(e -> {
-              assertThat(e.messageAttributes()).isEmpty();
-              assertThat(e.delaySeconds()).isNull();
-            });
+            .allSatisfy(
+                e -> {
+                  assertThat(e.messageAttributes()).isEmpty();
+                  assertThat(e.delaySeconds()).isNull();
+                });
       }
     }
 

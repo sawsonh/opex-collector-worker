@@ -34,10 +34,11 @@ class MongoClientHolderTest {
   void createsOneClientOnFirstUseEvenUnderConcurrentCalls() throws Exception {
     AtomicInteger reads = new AtomicInteger();
     MongoClientHolder holder =
-        new MongoClientHolder(() -> {
-          reads.incrementAndGet();
-          return SETTINGS;
-        });
+        new MongoClientHolder(
+            () -> {
+              reads.incrementAndGet();
+              return SETTINGS;
+            });
     assertThat(reads).hasValue(0);
 
     ExecutorService pool = Executors.newFixedThreadPool(8);
@@ -46,12 +47,14 @@ class MongoClientHolderTest {
     try {
       List<Future<?>> calls =
           IntStream.range(0, 8)
-              .<Future<?>>mapToObj(i ->
-                  pool.submit(() -> {
-                    start.await();
-                    clients.add(holder.client());
-                    return null;
-                  }))
+              .<Future<?>>mapToObj(
+                  i ->
+                      pool.submit(
+                          () -> {
+                            start.await();
+                            clients.add(holder.client());
+                            return null;
+                          }))
               .toList();
       start.countDown();
       for (Future<?> call : calls) {
@@ -118,9 +121,10 @@ class MongoClientHolderTest {
     try {
       assertThatThrownBy(() -> new MongoDataStoreHealth(holder).checkHealth())
           .isInstanceOf(DataStoreUnavailableException.class);
-      assertThatThrownBy(() ->
-              new MongoJobExecutionRepository(holder)
-                  .recordCollected(new CorrelationId(new UUID(0, 1)), Instant.EPOCH))
+      assertThatThrownBy(
+              () ->
+                  new MongoJobExecutionRepository(holder)
+                      .recordCollected(new CorrelationId(new UUID(0, 1)), Instant.EPOCH))
           .isInstanceOf(DataStoreUnavailableException.class);
     } finally {
       holder.client().close();

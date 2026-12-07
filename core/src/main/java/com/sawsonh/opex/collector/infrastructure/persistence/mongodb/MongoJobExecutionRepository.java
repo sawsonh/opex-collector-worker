@@ -52,10 +52,11 @@ public final class MongoJobExecutionRepository implements JobExecutionRepository
 
     Document keepOrCreate = new Document();
     List<Document> sameChain = new ArrayList<>();
-    fields.forEach((name, value) -> {
-      keepOrCreate.append(name, op("$ifNull", "$" + name, literal(value)));
-      sameChain.add(op("$eq", "$" + name, literal(value)));
-    });
+    fields.forEach(
+        (name, value) -> {
+          keepOrCreate.append(name, op("$ifNull", "$" + name, literal(value)));
+          sameChain.add(op("$eq", "$" + name, literal(value)));
+        });
     // The second stage sees the identity, so another chain's status is never touched.
     Document status = forwardOnly("COLLECTING");
     List<Document> update =
@@ -67,14 +68,15 @@ public final class MongoJobExecutionRepository implements JobExecutionRepository
                     "status", op("$cond", new Document("$and", sameChain), status, "$status"))));
 
     Document stored =
-        MongoErrors.translating(() ->
-            collection()
-                .findOneAndUpdate(
-                    byId(identity.correlationId()),
-                    update,
-                    new FindOneAndUpdateOptions()
-                        .upsert(true)
-                        .returnDocument(ReturnDocument.AFTER)));
+        MongoErrors.translating(
+            () ->
+                collection()
+                    .findOneAndUpdate(
+                        byId(identity.correlationId()),
+                        update,
+                        new FindOneAndUpdateOptions()
+                            .upsert(true)
+                            .returnDocument(ReturnDocument.AFTER)));
     boolean conflict =
         fields.entrySet().stream().anyMatch(f -> !f.getValue().equals(stored.get(f.getKey())));
     return conflict
@@ -115,14 +117,16 @@ public final class MongoJobExecutionRepository implements JobExecutionRepository
                     Filters.exists("collectedAt"))),
             Aggregates.sort(Sorts.descending("periodEnd")),
             Aggregates.group("$sourceUnit", Accumulators.first("periodEnd", "$periodEnd")));
-    return MongoErrors.translating(() -> {
-      Map<SourceUnit, LocalDate> latest = new HashMap<>();
-      for (Document group : collection().aggregate(pipeline)) {
-        latest.put(
-            new SourceUnit(group.getString("_id")), LocalDate.parse(group.getString("periodEnd")));
-      }
-      return latest;
-    });
+    return MongoErrors.translating(
+        () -> {
+          Map<SourceUnit, LocalDate> latest = new HashMap<>();
+          for (Document group : collection().aggregate(pipeline)) {
+            latest.put(
+                new SourceUnit(group.getString("_id")),
+                LocalDate.parse(group.getString("periodEnd")));
+          }
+          return latest;
+        });
   }
 
   private void update(CorrelationId correlationId, Document fields) {

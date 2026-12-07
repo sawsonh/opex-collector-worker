@@ -489,9 +489,10 @@ class MongoPersistenceIT {
           .containsExactly("acme/gadgets");
       assertThat(logs.at(Level.WARN)).hasSize(2);
       assertThat(logs.at(Level.WARN))
-          .allMatch(e ->
-              e.getFormattedMessage().contains(TENANT.value())
-                  || TENANT.value().equals(e.getMDCPropertyMap().get("tenantId")));
+          .allMatch(
+              e ->
+                  e.getFormattedMessage().contains(TENANT.value())
+                      || TENANT.value().equals(e.getMDCPropertyMap().get("tenantId")));
     }
 
     // @spec PER-CFG-001

@@ -18,6 +18,8 @@ The **pipeline** is the GitHub Actions workflows in `.github/workflows/`.
 - [x] **CI-BT-002**: When `build-and-test` succeeds, it shall upload the deployment zip as a workflow artifact; if it fails, then it shall upload the test reports instead.
 - [x] **CI-BT-003**: The `build-and-test` job shall call no GitHub API, real AWS account or Atlas cluster.
 - [x] **CI-BT-004**: `:aws:lambdaZip` shall write the shaded deployment zip to `aws/build/distributions/opex-collector-worker-aws.zip`, and fail the build if it is 50 MB or larger.
+- [x] **CI-BT-005**: The build shall run the Gradle daemon on Temurin JDK 17, set by `gradle/gradle-daemon-jvm.properties` with download URLs for every supported platform, so Gradle provisions that JDK on a machine without it.
+- [x] **CI-BT-006**: The build shall format and check Java code with google-java-format pinned to 1.28.0.
 
 ## Deploy
 
