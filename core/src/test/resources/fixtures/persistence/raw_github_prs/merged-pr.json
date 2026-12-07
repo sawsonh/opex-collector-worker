@@ -1,0 +1,27 @@
+{
+  "mergedAt": { "$date": "2026-11-22T15:42:10Z" },
+  "meta": { "tenantId": { "$oid": "6b0480d6e2f81b78584bc4d6" }, "repo": "acme/widgets" },
+  "prKey": "6b0480d6e2f81b78584bc4d6:acme/widgets:1287",
+  "number": 1287,
+  "author": { "id": { "$numberLong": "5832190" }, "isBot": false },
+  "createdAt": { "$date": "2026-11-20T09:15:03Z" },
+  "readyForReviewAt": { "$date": "2026-11-20T11:02:47Z" },
+  "size": {
+    "additions": 412, "deletions": 87, "changedFiles": 9,
+    "files": { "added": 3, "removed": 1, "modified": 4, "renamed": 1 }
+  },
+  "commits": {
+    "count": 6,
+    "firstCommittedAt": { "$date": "2026-11-19T16:20:11Z" },
+    "lastCommittedAt": { "$date": "2026-11-22T14:58:30Z" }
+  },
+  "reviews": [
+    { "reviewerId": { "$numberLong": "7710342" }, "reviewerIsBot": false, "state": "COMMENTED", "submittedAt": { "$date": "2026-11-20T13:30:00Z" } },
+    { "reviewerId": { "$numberLong": "7710342" }, "reviewerIsBot": false, "state": "APPROVED", "submittedAt": { "$date": "2026-11-22T10:05:44Z" } }
+  ],
+  "comments": [
+    { "authorId": { "$numberLong": "41898282" }, "authorIsBot": true, "kind": "ISSUE", "createdAt": { "$date": "2026-11-20T09:16:10Z" } },
+    { "authorId": { "$numberLong": "7710342" }, "authorIsBot": false, "kind": "REVIEW", "createdAt": { "$date": "2026-11-20T13:29:51Z" } }
+  ],
+  "ingestedAt": { "$date": "2026-11-23T02:00:41Z" }
+}

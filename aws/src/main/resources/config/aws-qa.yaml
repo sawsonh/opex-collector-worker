@@ -1,0 +1,1 @@
+# No overrides: the AWS SDK uses its defaults and Lambda's region.

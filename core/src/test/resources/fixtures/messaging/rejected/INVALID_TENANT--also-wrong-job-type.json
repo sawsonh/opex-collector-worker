@@ -1,0 +1,1 @@
+{"tenantId":"not-an-object-id","jobType":"aggregate","collector":"github","payloadString":"{\"repoUrl\":\"https://github.com/acme/widgets\"}","periodStart":"2026-11-23","periodEnd":"2026-11-23"}
