@@ -169,8 +169,14 @@ class MongoPersistenceIT {
     // @spec PER-HLT-001
     @Test
     void pingsWithoutTouchingData() {
+      // Compared before and after, because a time-series collection also lists internal
+      // collections (system.buckets.*, system.views) on some MongoDB versions.
+      List<String> before = db.listCollectionNames().into(new ArrayList<>());
       new MongoDataStoreHealth(holder).checkHealth();
-      assertThat(db.listCollectionNames()).containsExactly(CollectionNames.RAW_GITHUB_PRS);
+      assertThat(db.listCollectionNames().into(new ArrayList<>()))
+          .containsExactlyInAnyOrderElementsOf(before)
+          .contains(CollectionNames.RAW_GITHUB_PRS);
+      assertThat(raw().countDocuments()).isZero();
     }
   }
 
