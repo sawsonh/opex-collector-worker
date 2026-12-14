@@ -1,0 +1,8 @@
+workItem:
+  recoveryWindowDays: 7
+retry:
+  baseDelay: PT1M
+  maxDelay: PT15M
+  maxAttempts: 4
+github:
+  apiBaseUrl: https://api.github.com

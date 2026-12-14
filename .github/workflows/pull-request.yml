@@ -1,0 +1,57 @@
+# @spec CI-WF-001, CI-WF-004, CI-WF-005, CI-BT-001, CI-BT-002, CI-BT-003
+name: Pull request
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+      - name: Build
+        run: ./gradlew build
+      - name: Integration tests
+        run: ./gradlew integrationTest
+      - name: Deployment zip
+        run: ./gradlew :aws:lambdaZip
+      - name: Upload the deployment zip
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lambda-zip
+          path: aws/build/distributions/opex-collector-worker-aws.zip
+          if-no-files-found: error
+      - name: Upload the test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports
+          path: "*/build/reports/tests/"
+
+  deploy:
+    needs: build-and-test
+    # A fork's pull request gets no OIDC token, so it can't deploy.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy-aws-lambda.yml
+    with:
+      environment: qa
+      artifact-name: lambda-zip

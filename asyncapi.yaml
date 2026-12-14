@@ -1,0 +1,177 @@
+asyncapi: 3.0.0
+info:
+  title: opex-collector-worker work items
+  version: 1.0.0
+  description: >-
+    The work items the collector receives and publishes. This repo owns the ingest channel;
+    opex-aggregator-worker owns the aggregate channel, which is copied here.
+defaultContentType: application/json
+
+channels:
+  ingestWorkItems:
+    description: Ingest work items. Delivery is at least once and unordered.
+    messages:
+      IngestWorkItem:
+        $ref: '#/components/messages/IngestWorkItem'
+    bindings:
+      sqs:
+        queue:
+          name: ingest-work-items
+          fifoQueue: false
+          redrivePolicy:
+            deadLetterQueue:
+              name: ingest-work-items-dead-letter
+            maxReceiveCount: 4
+        deadLetterQueue:
+          name: ingest-work-items-dead-letter
+          fifoQueue: false
+        bindingVersion: 0.3.0
+
+  aggregateWorkItems:
+    x-copied-from:
+      repo: opex-aggregator-worker
+      version: 1.0.0
+      # The aggregator has not published its asyncapi.yaml yet. This channel is written from its
+      # work-item contract design; replace it with a verbatim copy once the document exists.
+      provisional: true
+    description: Aggregate work items. Delivery is at least once and unordered.
+    messages:
+      AggregateWorkItem:
+        $ref: '#/components/messages/AggregateWorkItem'
+    bindings:
+      sqs:
+        queue:
+          name: aggregate-work-items
+          fifoQueue: false
+          redrivePolicy:
+            deadLetterQueue:
+              name: aggregate-work-items-dead-letter
+            maxReceiveCount: 4
+        deadLetterQueue:
+          name: aggregate-work-items-dead-letter
+          fifoQueue: false
+        bindingVersion: 0.3.0
+
+operations:
+  receiveIngestWorkItem:
+    action: receive
+    summary: Collect one source unit for a date range.
+    channel:
+      $ref: '#/channels/ingestWorkItems'
+  sendIngestWorkItem:
+    action: send
+    summary: Fan-out publishes the day's ingest work items.
+    channel:
+      $ref: '#/channels/ingestWorkItems'
+  sendAggregateWorkItem:
+    action: send
+    summary: Hand a collected range over to the aggregator.
+    channel:
+      $ref: '#/channels/aggregateWorkItems'
+
+components:
+  messages:
+    IngestWorkItem:
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/IngestEnvelope'
+      examples:
+        - name: github
+          summary: One day of one GitHub repo
+          payload:
+            tenantId: 6b0480d6e2f81b78584bc4d6
+            correlationId: 5f1d2c7e-3a9b-4e8f-9c61-2b7d0e4a8f13
+            collector: github
+            jobType: ingest
+            payloadString: '{"repoUrl": "https://github.com/acme/widgets"}'
+            periodStart: '2026-12-01'
+            periodEnd: '2026-12-01'
+    AggregateWorkItem:
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/AggregateEnvelope'
+      examples:
+        - name: github
+          summary: One day of one GitHub repo
+          payload:
+            tenantId: 6b0480d6e2f81b78584bc4d6
+            correlationId: 5f1d2c7e-3a9b-4e8f-9c61-2b7d0e4a8f13
+            collector: github
+            jobType: aggregate
+            payloadString: '{"repoUrl": "https://github.com/Acme/Widgets"}'
+            periodStart: '2026-12-01'
+            periodEnd: '2026-12-01'
+
+  schemas:
+    IngestEnvelope:
+      type: object
+      required: [tenantId, collector, jobType, payloadString, periodStart, periodEnd]
+      properties:
+        tenantId:
+          type: string
+          pattern: '^[0-9a-fA-F]{24}$'
+          description: The tenant's ObjectId.
+        correlationId:
+          type: string
+          format: uuid
+          description: Identifies the work-item chain. Derived from the message ID when absent.
+        collector:
+          type: string
+          enum: [github]
+          x-payload-schema:
+            github: '#/components/schemas/GitHubIngestPayload'
+        jobType:
+          type: string
+          const: ingest
+        payloadString:
+          type: string
+          description: A JSON object, described by the collector's x-payload-schema.
+        periodStart:
+          type: string
+          format: date
+          description: First UTC day, inclusive.
+        periodEnd:
+          type: string
+          format: date
+          description: Last UTC day, inclusive. Must be before today.
+    GitHubIngestPayload:
+      type: object
+      required: [repoUrl]
+      properties:
+        repoUrl:
+          type: string
+          format: uri
+          description: https://github.com/<owner>/<repo>, in any casing.
+    AggregateEnvelope:
+      type: object
+      required: [tenantId, correlationId, collector, jobType, payloadString, periodStart, periodEnd]
+      properties:
+        tenantId:
+          type: string
+          pattern: '^[0-9a-fA-F]{24}$'
+        correlationId:
+          type: string
+          format: uuid
+        collector:
+          type: string
+          enum: [github]
+          x-payload-schema:
+            github: '#/components/schemas/GitHubAggregatePayload'
+        jobType:
+          type: string
+          const: aggregate
+        payloadString:
+          type: string
+        periodStart:
+          type: string
+          format: date
+        periodEnd:
+          type: string
+          format: date
+    GitHubAggregatePayload:
+      type: object
+      required: [repoUrl]
+      properties:
+        repoUrl:
+          type: string
+          format: uri
