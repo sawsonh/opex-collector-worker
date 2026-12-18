@@ -83,13 +83,13 @@ class AwsHostConfigTest {
         .hasMessageContaining("aws-qa.yaml");
   }
 
-  // @spec AWS-WIR-003
+  // @spec AWS-WIR-003, AWS-WIR-005
   @Test
-  void localPointsAtMiniStack() {
+  void localPointsAtMiniStackAndLeavesTheRegionToAwsRegion() {
     AwsHostConfig local = AwsHostConfig.load(Profile.LOCAL, classpath());
     assertThat(local.endpointOverride()).isNotNull();
     assertThat(local.endpointOverride().getHost()).isIn("localhost", "127.0.0.1");
-    assertThat(local.region()).isNotNull();
+    assertThat(local.region()).isNull();
   }
 
   // @spec AWS-WIR-003

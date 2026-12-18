@@ -1,3 +1,4 @@
-# MiniStack, running as a local container.
+# @spec AWS-WIR-005
+# MiniStack, running as a local container. The region is AWS_REGION, as in QA and PROD, so the
+# worker finds the queues and secrets in the region opex-infra-cdk provisioned them in.
 endpointOverride: http://localhost:4566
-region: us-east-1

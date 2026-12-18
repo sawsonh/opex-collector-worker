@@ -47,5 +47,21 @@ The **entry point** is `LambdaEntryPoint` in the `aws` module, a `RequestStreamH
 - [x] **AWS-WIR-002**: If `OPEX_COLLECTOR_QUEUE_URL`, `OPEX_COLLECTOR_DLQ_URL`, `OPEX_AGGREGATOR_QUEUE_URL`, `OPEX_MONGODB_SECRET_NAME` or `OPEX_GITHUB_TOKEN_SECRET_NAME` is missing or blank, then `AwsWiring` shall stop start-up with an error naming the variable.
 - [x] **AWS-WIR-003**: `AwsWiring` shall load `config/aws-<profile>.yaml`, accepting only the optional keys `endpointOverride` and `region`, and stop start-up on an unknown key, a malformed URL or an unknown region.
 - [x] **AWS-WIR-004**: `AwsWiring` shall build the SQS and Secrets Manager clients with the URL-connection HTTP client, the default credentials provider, and the host config's endpoint override and region when set.
+- [x] **AWS-WIR-005**: `aws-local.yaml` shall set only `endpointOverride`, to MiniStack, so that in every profile the AWS SDK clients take their region from `AWS_REGION`.
 - [x] **AWS-SNAP-001**: Building the graph shall make no AWS call, read no secret, open no connection and generate no random value.
 - [x] **AWS-LOG-001**: The `aws` module shall log one JSON object per line to stdout with the UTC timestamp, level, logger, message, exception and every MDC key, at root level `INFO`, with AWS SDK and MongoDB driver loggers at `WARN`.
+
+## Local poller
+
+`LocalPoller` is the `main` class in the `aws` module that drives `LambdaEntryPoint` on a developer's machine.
+
+- [x] **AWS-LOC-001**: When `LocalPoller` is run with an argument list other than exactly `poll` or exactly `fan-out`, it shall print its usage to stderr and exit with status 2.
+- [x] **AWS-LOC-002**: If `OPEX_PROFILE` is not `LOCAL`, then `LocalPoller` shall exit with status 2 and an error saying it runs only under the `LOCAL` profile, before building the entry point or making any AWS call.
+- [x] **AWS-LOC-003**: If building the entry point or its SQS client fails, then `LocalPoller` shall log the start-up error and exit with status 2.
+- [x] **AWS-LOC-004**: When run with `fan-out`, `LocalPoller` shall pass `{"mode": "fan-out"}` to `LambdaEntryPoint` once, then exit with status 0 if it returns and 1 if it throws.
+- [x] **AWS-LOC-005**: While run with `poll`, `LocalPoller` shall receive from `OPEX_COLLECTOR_QUEUE_URL` at most one message per request, with a 20-second wait and the `ApproximateReceiveCount` attribute, and handle each message before receiving the next.
+- [x] **AWS-LOC-006**: When `LocalPoller` receives a message, it shall pass `LambdaEntryPoint` an SQS event of one record holding `eventSource` `aws:sqs` and the message's `messageId`, `receiptHandle`, `body` and `attributes.ApproximateReceiveCount`.
+- [x] **AWS-LOC-007**: When `LambdaEntryPoint`'s response to a received message lists no batch item failure, `LocalPoller` shall delete the message; if the response lists a failure or the entry point throws, then `LocalPoller` shall leave the message on the queue.
+- [x] **AWS-LOC-008**: If a receive or a delete fails, then `LocalPoller` shall log a `WARN` with the error's type and no message body, and after a failed receive wait 5 seconds before receiving again.
+- [x] **AWS-LOC-009**: When `LocalPoller` receives SIGTERM or SIGINT while run with `poll`, it shall stop receiving, let the work item in progress finish, and exit with status 0.
+- [x] **AWS-LOC-010**: `LocalPoller` shall give `LambdaEntryPoint` a `Context` whose request ID is `local-` followed by a new UUID for each invocation.
