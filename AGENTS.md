@@ -152,6 +152,7 @@ core/
 aws/
   src/main/java/com/sawsonh/opex/collector/aws/
     LambdaEntryPoint.java     # Handler: recognises SQS events and mode payloads (fan-out, health-check), calls the dispatcher, builds batch responses
+    LocalPoller.java          # LOCAL only: drives LambdaEntryPoint from MiniStack's collector queue (poll) or runs one fan-out (fan-out)
     messaging/                # SqsWorkItemPublisher (queue by job type), SqsWorkItemLease (retry delay), dead-letter send
     secrets/                  # AwsSecretsManagerSecretProvider
     AwsWiring.java            # Host composition root: AWS SDK clients, endpoint override, calls CoreWiring once per environment
@@ -286,11 +287,11 @@ The app runs under one of three profiles, chosen by the `OPEX_PROFILE` environme
   | `OPEX_COLLECTOR_DLQ_URL` | Collector dead-letter queue (explicit dead-letter sends) |
   | `OPEX_AGGREGATOR_QUEUE_URL` | Aggregator queue (chained aggregate work items) |
 
-  `opex-infra-cdk` sets them in QA and PROD. For LOCAL, set them yourself to the MiniStack secrets and queues.
+  `opex-infra-cdk` sets them in QA and PROD. For LOCAL, `opex-infra-cdk`'s `local/start.sh` provisions MiniStack, builds this repo and runs `LocalPoller poll` with them set; `npm run local:fan-out` there runs a fan-out.
 - **Queue addresses** are host configuration: `AwsWiring` reads them from the environment variables above and gives them to `SqsWorkItemPublisher` and the dead-letter sender. LOCAL creates all three queues in MiniStack.
 - **Config files hold no secrets.** Credentials always come from the host's secret store through `SecretProvider` (the GitHub token, `opex/<env>/shared/mongodb`), in every profile:
   - **QA / PROD (AWS):** real AWS Secrets Manager in that environment's account. `opex/<env>/shared/mongodb` is the environment's one shared Atlas secret, used by every opex service that reaches Atlas.
-  - **LOCAL:** **MiniStack** running as a local Docker container emulates Secrets Manager and SQS. `aws-local.yaml` sets the AWS endpoint override to MiniStack, and `AwsWiring` applies it to every AWS SDK client. No other code knows it's talking to MiniStack. Seed the local secrets into MiniStack yourself (including `opex/local/shared/mongodb` with its four keys for the Atlas free-tier cluster, `mongodb-database` set to `opex_local`) and never commit their values. LOCAL uses the `opex_local` database, so it never touches QA or PROD data.
+  - **LOCAL:** **MiniStack** running as a local Docker container emulates Secrets Manager and SQS. `aws-local.yaml` sets the AWS endpoint override to MiniStack, and `AwsWiring` applies it to every AWS SDK client; the region is `AWS_REGION`, as in QA and PROD. No other code knows it's talking to MiniStack. `opex-infra-cdk` provisions the local queues and secrets (including `opex/local/shared/mongodb` with its four keys for the Atlas free-tier cluster, `mongodb-database` set to `opex_local`) from its git-ignored `.env`; never commit their values. LOCAL uses the `opex_local` database, so it never touches QA or PROD data.
 - Cloud accounts, regions, and the Atlas cluster, databases, users and network access are set outside this repo (`opex-infra-cdk` and the Atlas project). Never guess or hard-code them here.
 
 ## Decided

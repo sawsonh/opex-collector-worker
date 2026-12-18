@@ -14,7 +14,8 @@ The AWS host runs the host-neutral `core` on AWS Lambda. It lives in the `aws` m
 - the cloud adapters that implement `core` interfaces: `SqsWorkItemPublisher`, `SqsWorkItemLease` and `AwsSecretsManagerSecretProvider`;
 - `AwsWiring`, the host composition root, and the host config files;
 - behaviour under SnapStart;
-- the Logback JSON logging setup.
+- the Logback JSON logging setup;
+- `LocalPoller`, the local poller that drives `LambdaEntryPoint` from MiniStack's SQS on a developer's machine.
 
 The function, its alias, the queues, the event source mapping, the schedule, the role and the environment variables are provisioned by `opex-infra-cdk`. This design states what the code expects of them.
 
@@ -120,9 +121,9 @@ A secret that is missing, binary-only, empty, not a JSON object where one is nee
    | Key | Required | Meaning |
    |---|---|---|
    | `endpointOverride` | No | Base URL for every AWS SDK client. Set only in `aws-local.yaml`, to MiniStack |
-   | `region` | No | Region for every AWS SDK client. Set only in `aws-local.yaml`. Otherwise the SDK's default (`AWS_REGION`, which Lambda sets) |
+   | `region` | No | Region for every AWS SDK client. Set in no file: every profile takes the SDK's default (`AWS_REGION`, which Lambda sets and the local launcher passes) |
 
-   Each file is complete and validated like the core files: unknown keys, malformed URLs and unknown regions stop start-up. `aws-qa.yaml` and `aws-prod.yaml` are present and empty of overrides.
+   Each file is complete and validated like the core files: unknown keys, malformed URLs and unknown regions stop start-up. `aws-local.yaml` sets only `endpointOverride`, to MiniStack. Leaving the region to `AWS_REGION` means the worker looks for its queues and secrets in the region `opex-infra-cdk` provisioned them in, whichever region the developer uses. `aws-qa.yaml` and `aws-prod.yaml` are present and empty of overrides.
 4. Build `SqsClient` and `SecretsManagerClient` with the URL-connection HTTP client, the default credentials provider, and the endpoint override and region when set.
 5. Build `AwsSecretsManagerSecretProvider` and wrap it in `CachingSecretProvider`.
 6. Build `SqsWorkItemPublisher` with the SQS client, a `WorkItemWriter` and the collector and aggregator queue URLs.
@@ -144,6 +145,34 @@ Logback writes one JSON object per line to stdout, which Lambda sends to CloudWa
 
 The entry point logs one line per invocation with the Lambda request ID and the event kind (`sqs`, `fan-out` or `health-check`), before calling the dispatcher, so a request ID can be found from a message ID and back.
 
+## Local poller
+
+`LocalPoller` is a `main` class in the `aws` module, in the shaded JAR beside `LambdaEntryPoint`. It stands in for Lambda's event source mapping and scheduler on a developer's machine, and contains no decision of its own: everything about a message is still decided by the entry point and the dispatcher behind it.
+
+```
+java -cp aws/build/libs/aws-all.jar com.sawsonh.opex.collector.aws.LocalPoller poll|fan-out
+```
+
+**Guard.** It refuses to run unless `OPEX_PROFILE` is `LOCAL`, before building anything, so it can never consume a QA or PROD queue from a laptop. `aws-local.yaml` points every client at MiniStack.
+
+**Start-up.** It builds the entry point exactly as Lambda does (`new LambdaEntryPoint()`, so `AwsWiring.fromEnvironment()` with the same variables) and an `SqsClient` with the same host config. A start-up error is logged and the poller exits with status 2.
+
+**`fan-out`.** Passes `{"mode": "fan-out"}` to the entry point once, then exits 0 when it returns and 1 when it throws.
+
+**`poll`.** Until stopped:
+
+1. Receive from `OPEX_COLLECTOR_QUEUE_URL`: at most one message, a 20-second long poll, with `ApproximateReceiveCount`.
+2. Pass the entry point an SQS event of one record: `eventSource` `aws:sqs`, `messageId`, `receiptHandle`, `body` and `attributes.ApproximateReceiveCount`.
+3. Read the batch response. No batch item failure: delete the message. A failure listed, or the entry point throwing: leave the message, which comes back after the retry delay the dispatcher set or, failing that, the visibility timeout.
+
+Each invocation gets a `Context` whose request ID is `local-` followed by a new UUID, so the entry point's per-invocation log line reads as it does in Lambda.
+
+A receive failure (MiniStack restarting, for example) is logged as a `WARN` with the error's type and retried after 5 seconds; a delete failure is logged the same way and the message comes back to be processed again, which is safe because processing is idempotent. Neither log line carries the message body.
+
+**Stopping.** SIGTERM or SIGINT stops the receiving, lets the work item in progress finish, and exits 0. The local launcher waits 10 seconds before killing a process, and a work item killed part-way stays on the queue.
+
+One work item runs at a time, where Lambda runs up to five: a developer's machine shares one GitHub token budget with nothing, and one at a time keeps the output readable.
+
 ## Testing
 
 - **Entry point** (with a fake dispatcher and fake senders): recognition of each input kind, including near misses (`{"mode": "fan-out", "x": 1}`, an empty `Records` array, a non-SQS record); each outcome's batch response; a failed dead-letter send becomes a batch item failure; a dispatcher exception becomes a batch item failure; extra records are reported as failures without being dispatched; a missing or malformed `ApproximateReceiveCount` becomes attempt 1; a fan-out that throws fails the invocation; healthy and failing health checks.
@@ -152,7 +181,8 @@ The entry point logs one line per invocation with the Lambda request ID and the 
   - `SqsWorkItemLease` changes the visibility of a received message;
   - the dead-letter send delivers the body unchanged with its attributes;
   - `AwsSecretsManagerSecretProvider` reads plaintext and key-value secrets, and fails cleanly on missing, binary and malformed secrets.
-- **Wiring:** each missing environment variable stops start-up naming it; host config validation; building the graph makes no AWS call and generates no UUID.
+- **Wiring:** each missing environment variable stops start-up naming it; host config validation; building the graph makes no AWS call and generates no UUID; `aws-local.yaml` sets only `endpointOverride`.
+- **Local poller** (with a fake entry point and a fake queue): the profile guard and argument handling; fan-out's exit codes; the SQS event built from a received message; delete on no failure, leave on a listed failure or a throw; receive and delete failures logged and retried; stopping between work items and after the one in progress.
 
 ## Decisions & Alternatives
 
@@ -167,6 +197,10 @@ The entry point logs one line per invocation with the Lambda request ID and the 
 | Fan-out sends | `SendMessageBatch`, failures returned per item | `SendMessage` per item; throw on the first failure | Fewer calls, and fan-out can log exactly which items were missed without re-publishing any (`FAN`). |
 | Failing health check | Function error | A JSON payload with a status the pipeline inspects | `aws lambda invoke` reports function errors directly, so the smoke test needs no payload parsing. |
 | HTTP client for the AWS SDK | URL-connection client | Apache HTTP client; Netty | Smallest dependency and fastest start, and two clients making a handful of calls per invocation need nothing more. |
+| How the worker runs locally | `LocalPoller` in the `aws` module drives `LambdaEntryPoint` from MiniStack's queue | Deploying the Lambda zip to MiniStack's Lambda emulation with an event source mapping; a shared poller in `opex-infra-cdk` starting a JVM per message | The real entry point and wiring run, so retries, delays and dead-letter sends behave as in Lambda, without relying on undocumented Java, SnapStart and event-source support in the emulator, and without a JVM start per message. Each worker owns how its host is driven. |
+| Where the local poller lives | The `aws` module and its shaded JAR | A separate `local` module with its own JAR | It talks to SQS and drives the AWS entry point, so it is part of the AWS host; one class adds nothing measurable to the Lambda zip, and one JAR serves both. |
+| Local concurrency | One work item at a time | Up to 5, as the event source mapping allows | Concurrency is a Lambda scaling setting, not behaviour under test; one at a time keeps the shared GitHub budget and the terminal output easy to follow. |
+| Region in `LOCAL` | `AWS_REGION`, as in QA and PROD | A fixed region in `aws-local.yaml` | Provisioning creates the queues and secrets in the developer's `AWS_REGION`; a fixed region would miss them whenever the two differ. |
 | SnapStart priming | None | Prime Jackson and the GraphQL mappers in a `beforeCheckpoint` hook | Adds a CRaC dependency and code that must avoid I/O, for little gain on an asynchronous worker. |
 
 ## Open Questions & Future Decisions
@@ -179,6 +213,8 @@ The entry point logs one line per invocation with the Lambda request ID and the 
 2. **Lambda's own JSON log format.** If `opex-infra-cdk` turns on Lambda's JSON log format, Lambda would add the request ID to every line, and the per-invocation request ID line could go.
 
 ## References
+
+- `opex-infra-cdk`'s local environment: `local/start.sh` builds this module and runs `LocalPoller poll`; `npm run local:fan-out` runs `LocalPoller fan-out`
 
 - `docs/high-level-design.md`: One function, three triggers; Concurrency, retries and dead-lettering; Fast cold starts; Requirements on `opex-infra-cdk`
 - Inbound dispatch (`INB`): `WorkItemDelivery`, outcomes, `WorkItemLease`, the health report

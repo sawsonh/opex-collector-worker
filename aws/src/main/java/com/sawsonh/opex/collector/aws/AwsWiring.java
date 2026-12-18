@@ -74,8 +74,14 @@ public final class AwsWiring {
     return leases;
   }
 
+  /** An SQS client built as the graph's is, for {@link LocalPoller}. Makes no AWS call. */
+  static SqsClient sqsClient(Map<String, String> env, Function<String, InputStream> resources) {
+    return client(
+        SqsClient.builder(), AwsHostConfig.load(AppConfig.load(env).profile(), resources));
+  }
+
   // @spec AWS-WIR-002
-  private static String required(Map<String, String> env, String name) {
+  static String required(Map<String, String> env, String name) {
     String value = env.get(name);
     if (value == null || value.isBlank()) {
       throw new ConfigurationException(name + " is missing or blank", null);

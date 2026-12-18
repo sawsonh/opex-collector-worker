@@ -40,6 +40,15 @@ Environments are isolated by **database**: one Atlas cluster holds one database 
 
 The entry point recognises the event shape (an SQS event, or a `{"mode": ...}` payload: `fan-out`, which the schedule sends, or `health-check`) and calls the matching host-neutral dispatcher operation. Nothing runs between invocations, and Lambda scales to zero by itself.
 
+### Running locally
+
+On a developer's machine there is no Lambda to invoke the function, so the `aws` module has a second entry point, the **local poller**. It runs only under the `LOCAL` profile, against the SQS queues and secrets that `opex-infra-cdk` provisions in MiniStack, and drives the same `LambdaEntryPoint` with the same wiring:
+
+- `poll` receives work items from the collector queue one at a time and hands each to the entry point as an SQS event of one record. It deletes the message when the entry point reports no batch item failure and otherwise leaves it, so retries, retry delays and dead-lettering behave as they do in Lambda.
+- `fan-out` invokes the entry point once with `{"mode": "fan-out"}` and exits, so a developer collects on demand instead of on a schedule.
+
+`opex-infra-cdk`'s `local/start.sh` builds the collector and runs its poller with the rest of the local stack, and its `npm run local:fan-out` runs the fan-out. The region comes from `AWS_REGION` in every profile, so the worker finds the queues and secrets in the region they were provisioned in.
+
 ### Date ranges
 
 Each work item covers an inclusive UTC date range (`periodStart`..`periodEnd`). On a healthy run that range is a single day: yesterday. The "delta" for a source unit is the range from the day after its last successfully ingested date up to yesterday. It isn't a timestamp watermark. A work item's result depends only on its inputs (tenant, source unit, date range), so any range can be re-run at any time and produces the same stored result. Overlapping ranges are safe because each work item replaces exactly the days in its range.
