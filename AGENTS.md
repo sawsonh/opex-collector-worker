@@ -287,7 +287,7 @@ The app runs under one of three profiles, chosen by the `OPEX_PROFILE` environme
   | `OPEX_COLLECTOR_DLQ_URL` | Collector dead-letter queue (explicit dead-letter sends) |
   | `OPEX_AGGREGATOR_QUEUE_URL` | Aggregator queue (chained aggregate work items) |
 
-  `opex-infra-cdk` sets them in QA and PROD. For LOCAL, `opex-infra-cdk`'s `local/start.sh` provisions MiniStack, builds this repo and runs `LocalPoller poll` with them set; `npm run local:fan-out` there runs a fan-out.
+  `opex-infra-cdk` sets them in QA and PROD. For LOCAL, `opex-infra-cdk`'s `local/start.sh up` provisions MiniStack, builds this repo and runs `LocalPoller poll` with them set; `local/start.sh collect` there runs a fan-out.
 - **Queue addresses** are host configuration: `AwsWiring` reads them from the environment variables above and gives them to `SqsWorkItemPublisher` and the dead-letter sender. LOCAL creates all three queues in MiniStack.
 - **Config files hold no secrets.** Credentials always come from the host's secret store through `SecretProvider` (the GitHub token, `opex/<env>/shared/mongodb`), in every profile:
   - **QA / PROD (AWS):** real AWS Secrets Manager in that environment's account. `opex/<env>/shared/mongodb` is the environment's one shared Atlas secret, used by every opex service that reaches Atlas.
