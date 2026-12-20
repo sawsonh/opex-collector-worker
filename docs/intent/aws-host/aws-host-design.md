@@ -214,7 +214,7 @@ One work item runs at a time, where Lambda runs up to five: a developer's machin
 
 ## References
 
-- `opex-infra-cdk`'s local environment: `local/start.sh` builds this module and runs `LocalPoller poll`; `npm run local:fan-out` runs `LocalPoller fan-out`
+- `opex-infra-cdk`'s local environment: `local/start.sh up` builds this module and runs `LocalPoller poll`; `local/start.sh collect` runs `LocalPoller fan-out`
 
 - `docs/high-level-design.md`: One function, three triggers; Concurrency, retries and dead-lettering; Fast cold starts; Requirements on `opex-infra-cdk`
 - Inbound dispatch (`INB`): `WorkItemDelivery`, outcomes, `WorkItemLease`, the health report

@@ -47,7 +47,7 @@ On a developer's machine there is no Lambda to invoke the function, so the `aws`
 - `poll` receives work items from the collector queue one at a time and hands each to the entry point as an SQS event of one record. It deletes the message when the entry point reports no batch item failure and otherwise leaves it, so retries, retry delays and dead-lettering behave as they do in Lambda.
 - `fan-out` invokes the entry point once with `{"mode": "fan-out"}` and exits, so a developer collects on demand instead of on a schedule.
 
-`opex-infra-cdk`'s `local/start.sh` builds the collector and runs its poller with the rest of the local stack, and its `npm run local:fan-out` runs the fan-out. The region comes from `AWS_REGION` in every profile, so the worker finds the queues and secrets in the region they were provisioned in.
+`opex-infra-cdk`'s `local/start.sh up` builds the collector and runs its poller with the rest of the local stack, and its `local/start.sh collect` runs the fan-out. The region comes from `AWS_REGION` in every profile, so the worker finds the queues and secrets in the region they were provisioned in.
 
 ### Date ranges
 
